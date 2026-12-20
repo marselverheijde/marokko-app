@@ -1815,7 +1815,17 @@ function gaNaar(scherm) {
 async function start() {
   // Service worker voor offline gebruik (alleen via https of localhost).
   if ("serviceWorker" in navigator && (location.protocol === "https:" || location.hostname === "localhost" || location.hostname === "127.0.0.1")) {
-    navigator.serviceWorker.register("sw.js").catch((e) => console.info("Service worker niet geregistreerd:", e.message));
+    navigator.serviceWorker.register("sw.js", { updateViaCache: "none" })
+      .then((reg) => reg.update())
+      .catch((e) => console.info("Service worker niet geregistreerd:", e.message));
+    // Neemt een nieuwe versie het over, laad dan één keer opnieuw zodat je meteen de nieuwste app ziet.
+    // (Niet bij de allereerste keer: dan was er nog geen oude versie.)
+    let herladen = !navigator.serviceWorker.controller;
+    navigator.serviceWorker.addEventListener("controllerchange", () => {
+      if (herladen) return;
+      herladen = true;
+      location.reload();
+    });
   }
 
   // Eerst inloggen; daarna pas de reisgegevens laden en tekenen.

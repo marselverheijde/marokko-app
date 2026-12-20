@@ -1,7 +1,8 @@
 /* =====================================================================
    sw.js — service worker
-   - App-bestanden: eerst uit de cache (snel en offline), daarna op de
-     achtergrond bijwerken ("stale-while-revalidate").
+   - Eigen app-bestanden: eerst via het netwerk (zo zie je updates meteen),
+     en zonder verbinding uit de cache ("network-first").
+   - Bibliotheken en lettertypes van andere sites: eerst uit de cache.
    - Weer- en vlucht-API's: altijd via het netwerk; de app bewaart zelf
      de laatste antwoorden in localStorage.
    - Kaarttegels: bewaard in een aparte, begrensde cache zodat de kaart
@@ -9,7 +10,7 @@
    Verhoog VERSIE als je bestanden wijzigt, dan wordt de oude cache gewist.
    ===================================================================== */
 
-const VERSIE = "marokko-v8";
+const VERSIE = "marokko-v9";
 const APP_CACHE = `${VERSIE}-app`;
 const TEGEL_CACHE = `${VERSIE}-tegels`;
 const MAX_TEGELS = 400;
@@ -32,7 +33,8 @@ const APP_BESTANDEN = [
 self.addEventListener("install", (event) => {
   event.waitUntil(
     caches.open(APP_CACHE)
-      .then((cache) => Promise.allSettled(APP_BESTANDEN.map((url) => cache.add(url))))
+      // cache: "reload" slaat de HTTP-cache van de browser over, zodat we echt de nieuwste versie bewaren.
+      .then((cache) => Promise.allSettled(APP_BESTANDEN.map((url) => cache.add(new Request(url, { cache: "reload" })))))
       .then(() => self.skipWaiting())
   );
 });
@@ -78,20 +80,36 @@ self.addEventListener("fetch", (event) => {
     return;
   }
 
-  // Al het andere (app-bestanden, lettertypes, Leaflet): stale-while-revalidate.
+  // Eigen bestanden: network-first, zodat een nieuwe versie meteen zichtbaar is.
+  if (url.origin === self.location.origin) {
+    event.respondWith(
+      caches.open(APP_CACHE).then(async (cache) => {
+        try {
+          const antwoord = await fetch(req, { cache: "no-cache" });
+          if (antwoord && antwoord.ok) cache.put(req, antwoord.clone());
+          return antwoord;
+        } catch (e) {
+          const bewaard = await cache.match(req, { ignoreSearch: true });
+          if (bewaard) return bewaard;
+          if (req.mode === "navigate") return (await cache.match("./index.html")) || new Response("Offline", { status: 503 });
+          return new Response("", { status: 504 });
+        }
+      })
+    );
+    return;
+  }
+
+  // Bibliotheken en lettertypes van andere sites: cache-first, op de achtergrond bijwerken.
   event.respondWith(
     caches.open(APP_CACHE).then(async (cache) => {
-      const bewaard = await cache.match(req, { ignoreSearch: req.mode === "navigate" });
+      const bewaard = await cache.match(req);
       const netwerk = fetch(req).then((antwoord) => {
         if (antwoord && (antwoord.ok || antwoord.type === "opaque")) cache.put(req, antwoord.clone());
         return antwoord;
       }).catch(() => null);
       if (bewaard) { event.waitUntil(netwerk); return bewaard; }
       const vers = await netwerk;
-      if (vers) return vers;
-      // Offline en niet in de cache: bij navigatie de app-pagina tonen.
-      if (req.mode === "navigate") return (await cache.match("./index.html")) || new Response("Offline", { status: 503 });
-      return new Response("", { status: 504 });
+      return vers || new Response("", { status: 504 });
     })
   );
 });
