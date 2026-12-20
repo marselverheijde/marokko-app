@@ -1,0 +1,88 @@
+# Marokko 2027 – reisapp (PWA)
+
+Eén plek voor de planning, de kosten en de voorbereiding van de rondreis door Marokko. Werkt in de browser en als app op het beginscherm van de iPhone, ook offline.
+
+## Wat erin staat
+
+Na het inloggen bevat de app de route met verblijven en boekingslinks, rijtijden, het dagprogramma, alle boekingen als uitgaven (betaald of nog te betalen) en de to-do's. Die gegevens staan versleuteld in `gegevens.enc.json` (zie "Wachtwoord en privacy").
+
+De route op de kaart volgt de echte wegen via de gratis routeplanner **OSRM** (router.project-osrm.org). Elke rit wordt één keer opgehaald en bewaard. Lukt het niet, dan toont de kaart een rechte stippellijn.
+
+Live vluchtstatus gebruikt **AeroDataBox** (gratis Basic-plan via RapidAPI). Zonder sleutel toont de app de geplande tijden. Weer komt van **Open-Meteo** (gratis, geen sleutel), met een verwachting tot 16 dagen vooruit. Daarvoor toont de app "verwachting volgt" plus het maandgemiddelde.
+
+## Bestanden
+
+| Bestand | Wat het doet |
+|---|---|
+| `index.html` | Pagina, tabbalk, dialoogvenster en de SVG-iconen |
+| `styles.css` | Bento-ontwerp, mobile-first |
+| `app.js` | Datamodel, opslag, schermen, weer, vluchten, back-up |
+| `config.js` | API-sleutel en testdatum |
+| `gegevens.enc.json` | De reisgegevens, versleuteld met het wachtwoord |
+| `tools/versleutel.mjs` | Script om de gegevens (opnieuw) te versleutelen |
+| `manifest.json` | App-naam, iconen en kleuren voor het beginscherm |
+| `sw.js` | Service worker: app offline openen |
+| `icons/` | App-iconen (180, 192, 512 px) |
+
+## Wachtwoord en privacy
+
+De repo is openbaar, maar je reisgegevens niet. Route, verblijven, boekingslinks, bedragen en to-do's staan alleen versleuteld in `gegevens.enc.json` (AES-256-GCM, sleutel afgeleid van het wachtwoord met PBKDF2, 600.000 rondes). Zonder wachtwoord is dat bestand onleesbaar.
+
+- Na het inloggen onthoudt het apparaat de sleutel, zodat de app daarna direct en ook offline opent.
+- **Instellingen → Uitloggen** wist alles van dat apparaat.
+- Wat je in de app toevoegt (uitgaven, vinkjes) blijft alleen op je eigen telefoon. Het staat niet online.
+- Wie de app en het wachtwoord heeft, kan de gegevens lezen. Deel het wachtwoord dus alleen met je reisgenoot.
+
+**Wachtwoord wijzigen of startgegevens aanpassen**
+
+De leesbare versie, `gegevens.json`, staat niet in de repo. Bewaar hem veilig.
+
+```bash
+node tools/versleutel.mjs pad/naar/gegevens.json   # vraagt twee keer om het wachtwoord
+git add gegevens.enc.json && git commit -m "Gegevens bijgewerkt" && git push
+```
+
+Met een nieuw wachtwoord moet elk apparaat één keer opnieuw inloggen. Verhoog `versie` in `gegevens.json` als de telefoons de nieuwe startgegevens moeten overnemen. Let op: dat vervangt de gegevens op het toestel.
+
+## Lokaal testen
+
+De app werkt niet als los bestand (`file://`): inloggen, de kaart en de service worker hebben een webadres nodig. Start daarom een kleine webserver in deze map:
+
+```bash
+cd marokko-app
+python3 -m http.server 8000
+```
+
+Open daarna http://localhost:8000 in je browser. Op een Mac kan dit zonder iets te installeren.
+
+**Tip:** zet in `config.js` bijvoorbeeld `testDatum: "2027-03-10"` (een datum tijdens de reis) om te zien hoe de app er tijdens de reis uitziet ("Jij bent hier", het NU-label). Zet het daarna terug op `null`.
+
+## Live vluchtstatus aanzetten (optioneel)
+
+1. Maak een gratis account op [rapidapi.com](https://rapidapi.com).
+2. Zoek **AeroDataBox** en abonneer je op het gratis **Basic**-plan.
+3. Kopieer je `X-RapidAPI-Key` naar `vluchtApi.sleutel` in `config.js`.
+
+De app haalt de status pas op vanaf 2 dagen voor de vlucht en bewaart elk antwoord 15 minuten, zodat je ruim binnen het gratis aantal aanvragen blijft. Let op: op een openbare website kan iedereen de sleutel in `config.js` lezen. Gebruik daarom alleen een gratis sleutel zonder betaalgegevens.
+
+## Gratis online zetten met GitHub Pages
+
+1. Zet alle bestanden in een GitHub-repository (bijv. `marokko-app`).
+2. GitHub Pages is gratis voor **openbare** repositories. Je reisgegevens staan daarin alleen versleuteld.
+3. Ga naar *Settings → Pages*, kies bij **Source** "Deploy from a branch", branch `main`, map `/ (root)` en klik **Save**.
+4. Na een minuut staat de app op `https://<gebruikersnaam>.github.io/marokko-app/`.
+
+## Installeren op de iPhone
+
+1. Open de GitHub Pages-link in **Safari**.
+2. Tik op de **Deel**-knop (vierkant met pijl omhoog).
+3. Kies **Zet op beginscherm** en tik op **Voeg toe**.
+4. Open de app één keer met internet, dan werkt hij daarna ook offline met de laatst opgeslagen gegevens.
+
+## Back-up
+
+Je gegevens staan in de browser van je telefoon (localStorage). Dat zijn je uitgaven, lijsten en route. Maak af en toe een back-up via **Instellingen → Exporteer JSON** en zet die terug met **Importeer JSON**. Zo zet je de gegevens ook over naar een ander apparaat. Let op: Safari in de browser en de app op het beginscherm hebben elk hun eigen opslag.
+
+## Na een wijziging in de bestanden
+
+Verhoog `VERSIE` in `sw.js` (bijv. `marokko-v3`). Dan halen telefoons de nieuwe versie op bij de volgende keer openen.

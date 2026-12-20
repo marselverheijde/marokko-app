@@ -1,0 +1,17 @@
+{
+  "name": "Marokko 2027 – Reisplanner",
+  "short_name": "Marokko",
+  "description": "Planning, kosten en voorbereiding voor de rondreis door Marokko.",
+  "lang": "nl",
+  "start_url": "./index.html#overzicht",
+  "scope": "./",
+  "display": "standalone",
+  "orientation": "portrait",
+  "background_color": "#F2F0EB",
+  "theme_color": "#F2F0EB",
+  "icons": [
+    { "src": "icons/icon-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any" },
+    { "src": "icons/icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any" },
+    { "src": "icons/icon-maskable-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" }
+  ]
+}

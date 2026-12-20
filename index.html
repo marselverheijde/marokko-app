@@ -1,0 +1,150 @@
+<!DOCTYPE html>
+<html lang="nl">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>Marokko 2027</title>
+  <meta name="claude:search" content="Reisplanner-app voor een rondreis door Marokko in bento-stijl. Toont aftelteller, vluchten, weer per plek, kalender, kaart met route en tijdbalk, budget met uitgaven in euro en dirham, en to-do- en paklijsten. Werkt als installeerbare PWA.">
+  <meta name="description" content="Planning, kosten en voorbereiding voor onze rondreis door Marokko.">
+  <meta name="theme-color" content="#F2F0EB">
+
+  <!-- PWA / iPhone -->
+  <link rel="manifest" href="manifest.json">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="default">
+  <meta name="apple-mobile-web-app-title" content="Marokko">
+  <link rel="apple-touch-icon" href="icons/icon-180.png">
+  <link rel="icon" type="image/png" sizes="192x192" href="icons/icon-192.png">
+
+  <!-- Lettertypes -->
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=Space+Grotesk:wght@500;600;700&display=swap">
+
+  <!-- Leaflet (kaart) -->
+  <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" crossorigin="">
+  <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js" crossorigin="" defer></script>
+
+  <link rel="stylesheet" href="styles.css">
+  <script src="config.js" defer></script>
+  <script src="app.js" defer></script>
+</head>
+<body class="vergrendeld">
+  <a class="skip" href="#main">Naar inhoud</a>
+
+  <!-- Inlogscherm: de reisgegevens zijn versleuteld en openen pas met het wachtwoord -->
+  <section class="login" id="login" hidden aria-labelledby="login-titel">
+    <div class="login__kaart">
+      <div class="login__tegels" aria-hidden="true">
+        <span style="background:#C2502A"></span><span style="background:#F4C430"></span>
+        <span style="background:#2F7D4F"></span><span style="background:#1F6FAE"></span>
+      </div>
+      <h1 id="login-titel">Marokko 2027</h1>
+      <p>Log in met het reiswachtwoord.</p>
+      <form id="login-form" novalidate>
+        <input type="text" name="username" value="marokko" autocomplete="username" hidden>
+        <div class="veld">
+          <label for="login-wachtwoord">Wachtwoord</label>
+          <input id="login-wachtwoord" type="password" autocomplete="current-password" required>
+        </div>
+        <p class="login__fout" id="login-fout" role="alert"></p>
+        <button class="btn" id="login-knop" type="submit" style="width:100%">Inloggen</button>
+      </form>
+    </div>
+  </section>
+
+  <header class="topbar">
+    <div>
+      <p class="topbar__kicker" id="topbar-kicker">Rondreis</p>
+      <h1 class="topbar__title" id="topbar-title">Marokko 2027</h1>
+    </div>
+    <button class="icon-btn" id="btn-instellingen" type="button" aria-label="Instellingen en back-up">
+      <svg aria-hidden="true"><use href="#i-settings"/></svg>
+    </button>
+  </header>
+
+  <main id="main" tabindex="-1">
+    <section class="screen" id="scherm-overzicht" aria-labelledby="tab-overzicht"></section>
+    <section class="screen" id="scherm-route" aria-labelledby="tab-route" hidden></section>
+    <section class="screen" id="scherm-budget" aria-labelledby="tab-budget" hidden></section>
+    <section class="screen" id="scherm-lijsten" aria-labelledby="tab-lijsten" hidden></section>
+  </main>
+
+  <!-- Vaste tabbalk onderaan -->
+  <nav class="tabbar" aria-label="Hoofdmenu">
+    <button class="tab" id="tab-overzicht" data-scherm="overzicht" type="button" aria-current="page">
+      <svg aria-hidden="true"><use href="#i-grid"/></svg><span>Overzicht</span>
+    </button>
+    <button class="tab" id="tab-route" data-scherm="route" type="button">
+      <svg aria-hidden="true"><use href="#i-map"/></svg><span>Route</span>
+    </button>
+    <button class="tab" id="tab-budget" data-scherm="budget" type="button">
+      <svg aria-hidden="true"><use href="#i-wallet"/></svg><span>Budget</span>
+    </button>
+    <button class="tab" id="tab-lijsten" data-scherm="lijsten" type="button">
+      <svg aria-hidden="true"><use href="#i-list"/></svg><span>Lijsten</span>
+    </button>
+  </nav>
+
+  <!-- Eén herbruikbaar dialoogvenster voor formulieren -->
+  <dialog id="dialoog" aria-labelledby="dialoog-titel">
+    <form method="dialog" id="dialoog-form" novalidate>
+      <div class="dialoog__kop">
+        <h2 id="dialoog-titel">Titel</h2>
+        <button class="icon-btn" type="button" id="dialoog-sluit" aria-label="Sluiten">
+          <svg aria-hidden="true"><use href="#i-close"/></svg>
+        </button>
+      </div>
+      <div id="dialoog-inhoud"></div>
+    </form>
+  </dialog>
+
+  <!-- Bevestigingsvenster (in plaats van confirm(), dat niet overal werkt) -->
+  <dialog id="bevestig" aria-labelledby="bevestig-tekst">
+    <form method="dialog">
+      <p id="bevestig-tekst" style="font-weight:600;margin:4px 0 16px"></p>
+      <div class="btn-rij">
+        <button class="btn btn--gevaar" value="ja" type="submit">Ja</button>
+        <button class="btn btn--licht" value="nee" type="submit">Annuleren</button>
+      </div>
+    </form>
+  </dialog>
+
+  <!-- Meldingen -->
+  <div class="toast" id="toast" role="status" aria-live="polite"></div>
+
+  <!-- Inline SVG-iconen (geen emoji) -->
+  <svg width="0" height="0" style="position:absolute;width:0;height:0;overflow:hidden" aria-hidden="true">
+    <defs>
+      <symbol id="i-grid" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"><rect x="3" y="3" width="8" height="10" rx="2"/><rect x="13" y="3" width="8" height="6" rx="2"/><rect x="13" y="11" width="8" height="10" rx="2"/><rect x="3" y="15" width="8" height="6" rx="2"/></g></symbol>
+      <symbol id="i-map" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"><path d="M9 4 3 6v14l6-2 6 2 6-2V4l-6 2-6-2Z"/><path d="M9 4v14M15 6v14"/></g></symbol>
+      <symbol id="i-wallet" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"><rect x="3" y="6" width="18" height="14" rx="3"/><path d="M3 10h18M16 15h2"/><path d="M6 6V5a2 2 0 0 1 2-2h9"/></g></symbol>
+      <symbol id="i-list" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M9 6h12M9 12h12M9 18h12"/><path d="m3 6 1.5 1.5L7 5M3 12l1.5 1.5L7 11M3 18l1.5 1.5L7 17"/></g></symbol>
+      <symbol id="i-settings" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M4 7h10M18 7h2M4 17h4M12 17h8"/><circle cx="16" cy="7" r="2"/><circle cx="10" cy="17" r="2"/></g></symbol>
+      <symbol id="i-close" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6 6 18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></symbol>
+      <symbol id="i-plus" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"/></symbol>
+      <symbol id="i-trash" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 7h16M10 11v6M14 11v6M6 7l1 13h10l1-13M9 7V4h6v3"/></g></symbol>
+      <symbol id="i-edit" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"><path d="M4 20h4L19 9l-4-4L4 16v4Z"/><path d="m13 7 4 4"/></g></symbol>
+      <symbol id="i-check" viewBox="0 0 24 24"><path d="m5 12.5 4.5 4.5L19 7.5" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+      <symbol id="i-plane" viewBox="0 0 24 24"><path d="M21 15.5v-2l-8-5V3.5a1.5 1.5 0 0 0-3 0v5l-8 5v2l8-2.5v5.5l-2.5 1.5v1.5l4-1 4 1V19l-2.5-1.5V13l8 2.5Z" fill="currentColor"/></symbol>
+      <symbol id="i-pin" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="2"><path d="M12 21s-7-6.2-7-12a7 7 0 0 1 14 0c0 5.8-7 12-7 12Z"/><circle cx="12" cy="9" r="2.5"/></g></symbol>
+      <symbol id="i-up" viewBox="0 0 24 24"><path d="m6 15 6-6 6 6" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+      <symbol id="i-down" viewBox="0 0 24 24"><path d="m6 9 6 6 6-6" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+      <symbol id="i-download" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 4v11M7 10l5 5 5-5M5 20h14"/></g></symbol>
+      <symbol id="i-upload" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 15V4M7 9l5-5 5 5M5 20h14"/></g></symbol>
+      <symbol id="i-refresh" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M20 11a8 8 0 1 0-2.3 5.7"/><path d="M20 4v7h-7"/></g></symbol>
+      <!-- Weer -->
+      <symbol id="w-sun" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M2 12h2M20 12h2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/></g></symbol>
+      <symbol id="w-partly" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M8 3v1.5M3.5 8H5M4.8 4.8l1 1M12.2 4.8l-1 1"/><path d="M5.5 11a3.5 3.5 0 1 1 6-3"/><path d="M8 20h9a4 4 0 0 0 0-8 5 5 0 0 0-9.6 1.8A3.1 3.1 0 0 0 8 20Z"/></g></symbol>
+      <symbol id="w-cloud" viewBox="0 0 24 24"><path d="M7 19h10a4.5 4.5 0 0 0 .4-9A6 6 0 0 0 6 11.5 3.8 3.8 0 0 0 7 19Z" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"/></symbol>
+      <symbol id="w-rain" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M7 15h10a4 4 0 0 0 .4-8A6 6 0 0 0 6 8.5 3.3 3.3 0 0 0 7 15Z"/><path d="M8 18l-1 2M12 18l-1 2M16 18l-1 2"/></g></symbol>
+      <symbol id="w-storm" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M7 14h10a4 4 0 0 0 .4-8A6 6 0 0 0 6 7.5 3.3 3.3 0 0 0 7 14Z"/><path d="m12 15-2 3.5h4L12 22"/></g></symbol>
+      <symbol id="w-snow" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M12 3v18M4.2 7.5l15.6 9M4.2 16.5l15.6-9"/></g></symbol>
+      <symbol id="w-fog" viewBox="0 0 24 24"><path d="M4 9h16M3 13h18M5 17h14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></symbol>
+    </defs>
+  </svg>
+
+  <noscript><p class="noscript">Deze app heeft JavaScript nodig.</p></noscript>
+</body>
+</html>

@@ -1,0 +1,1849 @@
+/* =====================================================================
+   app.js — Marokko-reisapp (vanilla JavaScript, geen framework)
+   ---------------------------------------------------------------------
+   Opbouw van dit bestand:
+     1. Hulpfuncties (datums, opmaak, kleuren, veilige opslag)
+     2. Datamodel: één centraal object `data`, bewaard in localStorage
+     3. Afgeleide gegevens (reisdagen, trajecten, "waar ben ik")
+     4. Externe gegevens: weer (Open-Meteo) en vluchten (AeroDataBox)
+     5. Schermen: Overzicht, Route, Budget, Lijsten
+     6. Dialogen: instellingen, plek bewerken, back-up
+     7. Navigatie, service worker en opstarten
+   ===================================================================== */
+
+"use strict";
+
+/* ---------------------------------------------------------------------
+   1. HULPFUNCTIES
+   --------------------------------------------------------------------- */
+
+const CONFIG = window.APP_CONFIG || {};
+const OPSLAG_SLEUTEL = "marokko-reis-v1";      // alle reisgegevens
+const CACHE_SLEUTEL = "marokko-cache-v1";      // weer- en vluchtcache
+
+const MAANDEN = ["jan", "feb", "mrt", "apr", "mei", "jun", "jul", "aug", "sep", "okt", "nov", "dec"];
+const MAANDEN_LANG = ["januari", "februari", "maart", "april", "mei", "juni", "juli",
+  "augustus", "september", "oktober", "november", "december"];
+const DAGEN_KORT = ["zo", "ma", "di", "wo", "do", "vr", "za"];
+
+const $ = (sel, root = document) => root.querySelector(sel);
+
+/** Maakt tekst veilig om in HTML te plaatsen. */
+function esc(waarde) {
+  return String(waarde ?? "").replace(/[&<>"']/g, (t) =>
+    ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[t]));
+}
+
+/** Uniek id voor nieuwe items. */
+function nieuwId() {
+  return Date.now().toString(36) + Math.random().toString(36).slice(2, 7);
+}
+
+/** "2027-04-15" → Date (lokale tijd, 12:00 om zomertijd-problemen te vermijden). */
+function naarDatum(iso) {
+  const [j, m, d] = String(iso).split("-").map(Number);
+  return new Date(j, (m || 1) - 1, d || 1, 12);
+}
+
+/** Date → "2027-04-15" */
+function naarIso(datum) {
+  const j = datum.getFullYear();
+  const m = String(datum.getMonth() + 1).padStart(2, "0");
+  const d = String(datum.getDate()).padStart(2, "0");
+  return `${j}-${m}-${d}`;
+}
+
+function plusDagen(iso, n) {
+  const d = naarDatum(iso);
+  d.setDate(d.getDate() + n);
+  return naarIso(d);
+}
+
+/** Aantal dagen van iso a naar iso b (b - a). */
+function dagenTussen(a, b) {
+  return Math.round((naarDatum(b) - naarDatum(a)) / 86400000);
+}
+
+/** Vandaag als ISO-datum, of de testdatum uit config.js. */
+function vandaag() {
+  return CONFIG.testDatum || naarIso(new Date());
+}
+
+/** "15 apr" */
+function kortDatum(iso) {
+  const d = naarDatum(iso);
+  return `${d.getDate()} ${MAANDEN[d.getMonth()]}`;
+}
+
+/** "vr 15 apr" */
+function dagDatum(iso) {
+  const d = naarDatum(iso);
+  return `${DAGEN_KORT[d.getDay()]} ${d.getDate()} ${MAANDEN[d.getMonth()]}`;
+}
+
+const euroFormat = new Intl.NumberFormat("nl-NL", { style: "currency", currency: "EUR", maximumFractionDigits: 0 });
+const euroPrecies = new Intl.NumberFormat("nl-NL", { style: "currency", currency: "EUR" });
+const getalFormat = new Intl.NumberFormat("nl-NL", { maximumFractionDigits: 2 });
+
+function euro(bedrag, precies = false) {
+  return (precies ? euroPrecies : euroFormat).format(bedrag || 0);
+}
+
+/** Leest een getal uit een invoerveld; accepteert ook een komma ("12,50"). */
+function leesGetal(waarde) {
+  const n = parseFloat(String(waarde).replace(/\s/g, "").replace(",", "."));
+  return Number.isFinite(n) ? n : NaN;
+}
+
+/** Controleert of een kleur een geldige #RRGGBB-code is. */
+function geldigeKleur(k) {
+  return /^#[0-9a-f]{6}$/i.test(k) ? k : "#8F8A80";
+}
+
+/** Geeft de link terug als het een http(s)-adres is, anders "". */
+function veiligeLink(url) {
+  return /^https?:\/\//i.test(String(url || "").trim()) ? String(url).trim() : "";
+}
+
+/** Relatieve luminantie volgens WCAG. */
+function luminantie(hex) {
+  const c = geldigeKleur(hex).slice(1).match(/../g).map((x) => parseInt(x, 16) / 255)
+    .map((v) => (v <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4));
+  return 0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2];
+}
+
+/** Kiest zwart of wit als tekstkleur, wat het meeste contrast geeft op `achtergrond`. */
+function tekstKleur(achtergrond) {
+  const L = luminantie(achtergrond);
+  const contrastZwart = (L + 0.05) / (luminantie("#161616") + 0.05);
+  const contrastWit = 1.05 / (L + 0.05);
+  return contrastZwart >= contrastWit ? "#161616" : "#FFFFFF";
+}
+
+/** Inline SVG-icoon uit de sprite in index.html. */
+function icoon(naam, extraKlasse = "") {
+  return `<svg aria-hidden="true" class="${extraKlasse}"><use href="#${naam}"/></svg>`;
+}
+
+/** localStorage, maar zonder te crashen als het geblokkeerd is (bv. privémodus). */
+const opslag = (() => {
+  const geheugen = {};
+  let werkt = true;
+  try {
+    localStorage.setItem("__test", "1");
+    localStorage.removeItem("__test");
+  } catch (e) {
+    werkt = false;
+  }
+  return {
+    lees(sleutel) {
+      try { return werkt ? localStorage.getItem(sleutel) : geheugen[sleutel] ?? null; } catch (e) { return null; }
+    },
+    schrijf(sleutel, waarde) {
+      try { if (werkt) localStorage.setItem(sleutel, waarde); else geheugen[sleutel] = waarde; } catch (e) {
+        toon("Opslaan mislukt: het geheugen van de browser is vol.");
+      }
+    },
+    verwijder(sleutel) {
+      try { if (werkt) localStorage.removeItem(sleutel); else delete geheugen[sleutel]; } catch (e) { /* niets */ }
+    }
+  };
+})();
+
+/**
+ * Vraagt om bevestiging in een eigen venster (de standaard-bevestiging van de browser werkt niet overal).
+ * @returns {Promise<boolean>}
+ */
+function vraag(tekst) {
+  const dlg = $("#bevestig");
+  $("#bevestig-tekst").textContent = tekst;
+  dlg.returnValue = "";
+  return new Promise((klaar) => {
+    dlg.addEventListener("close", () => klaar(dlg.returnValue === "ja"), { once: true });
+    if (typeof dlg.showModal === "function") dlg.showModal(); else klaar(true);
+  });
+}
+
+/** Korte melding onderaan het scherm. */
+let toastTimer;
+function toon(tekst) {
+  const el = $("#toast");
+  el.textContent = tekst;
+  el.classList.add("zichtbaar");
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => el.classList.remove("zichtbaar"), 3200);
+}
+
+/* ---------------------------------------------------------------------
+   2. DATAMODEL
+   ---------------------------------------------------------------------
+   Alles staat in één object. Voorbeeld van de vorm:
+   {
+     versie: 1,
+     reis:      { titel, reizigers, vertrek, terug, budget, koers,
+                  luchthavenTerug, reistijdNaarLuchthaven },
+     plekken:   [{ id, naam, lat, lon, van, nachten, kleur, verblijf,
+                   reistijdNaarVolgende, vervoerNaarVolgende, gemTemp, link, notitie }],
+     trajecten: [{ id, vanId, naarId, van, naar, datum, vervoer, duur }],
+     vluchten:  [{ id, soort, nummer, datum, van, naar, vertrekTijd, aankomstTijd }],
+     uitgaven:  [{ id, bedrag, valuta, categorie, datum, notitie, betaald }],
+     dagNotities: { "2027-03-06": "Dagtocht Atlas…" },
+     todos:     [{ id, tekst, klaar }],
+     paklijst:  [{ id, tekst, categorie, klaar }]
+   }
+   --------------------------------------------------------------------- */
+
+const CATEGORIEEN_BUDGET = [
+  { id: "vervoer", naam: "Vervoer", kleur: "#3047C4" },
+  { id: "verblijf", naam: "Verblijf", kleur: "#D2603A" },
+  { id: "eten", naam: "Eten", kleur: "#F4C430" },
+  { id: "activiteiten", naam: "Activiteiten", kleur: "#2F7D4F" },
+  { id: "souvenirs", naam: "Souvenirs", kleur: "#6D44B0" },
+  { id: "overig", naam: "Overig", kleur: "#8F8A80" }
+];
+
+const CATEGORIEEN_PAK = [
+  { id: "kleding", naam: "Kleding" },
+  { id: "documenten", naam: "Documenten" },
+  { id: "toilettas", naam: "Toilettas" },
+  { id: "elektronica", naam: "Elektronica" },
+  { id: "woestijn", naam: "Woestijn" }
+];
+
+const VERVOERMIDDELEN = ["auto", "bus", "trein", "taxi", "vlucht", "anders"];
+
+/** Een nieuwe, gevulde reis op basis van config.js. */
+function standaardData() {
+  const start = CONFIG.startgegevens || {};
+  const r = start.reis || {};
+  const kopie = (x) => JSON.parse(JSON.stringify(x));
+  const pak = (categorie, teksten) => teksten.map((t) => ({ id: nieuwId(), tekst: t, categorie, klaar: false }));
+
+  return {
+    versie: 1,
+    startVersie: start.versie || 1,
+    reis: {
+      titel: r.titel || "Rondreis Marokko",
+      reizigers: r.reizigers || 2,
+      vertrek: r.vertrek || naarIso(new Date()),
+      terug: r.terug || "",
+      budget: r.budget ?? 3000,
+      koers: r.koers || 10.8,
+      luchthavenTerug: r.luchthavenTerug || "",
+      reistijdNaarLuchthaven: r.reistijdNaarLuchthaven || ""
+    },
+    plekken: kopie(start.plekken || []),
+    trajecten: [],
+    vluchten: kopie(start.vluchten || []),
+    dagNotities: kopie(start.dagNotities || {}),
+    uitgaven: (start.uitgaven || []).map((u) => ({ id: nieuwId(), betaald: true, ...u })),
+    // To-do's staan in config.js als [tekst, klaar].
+    todos: (start.todos || []).map((t) => Array.isArray(t) ?
+      { id: nieuwId(), tekst: t[0], klaar: Boolean(t[1]) } : { id: nieuwId(), tekst: String(t), klaar: false }),
+    paklijst: [
+      ...pak("kleding", ["Lichte lange broeken", "Shirts met mouwen", "Warme trui en jas voor de avond", "Stevige wandelschoenen", "Slippers", "Zonnehoed of pet"]),
+      ...pak("documenten", ["Paspoorten", "Rijbewijzen (huurauto)", "Boekingsbevestigingen", "Reisverzekeringspas", "Bankpassen en contant geld voor restbetalingen"]),
+      ...pak("toilettas", ["Zonnebrand (factor 30+)", "Lippenbalsem", "Handgel", "Reisapotheek", "Tandenborstels"]),
+      ...pak("elektronica", ["Telefoonopladers", "Powerbank", "Wereldstekker (type C/E)", "Autolader / USB-kabel voor de huurauto"]),
+      ...pak("woestijn", ["Sjaal of tagelmust tegen zand", "Zonnebril", "Hoofdlampje", "Warme laag voor de woestijnnacht", "Waterfles"])
+    ]
+  };
+}
+
+let data = null; // wordt gevuld na het inloggen (zie 7. Inloggen)
+
+function laadData() {
+  const ruw = opslag.lees(OPSLAG_SLEUTEL);
+  if (ruw) {
+    try {
+      const bewaard = JSON.parse(ruw);
+      // Nieuwere startgegevens in config.js? Dan die gebruiken (zie uitleg in config.js).
+      const nieuwste = (CONFIG.startgegevens && CONFIG.startgegevens.versie) || 1;
+      if ((bewaard.startVersie || 1) < nieuwste) return normaliseer(standaardData());
+      return normaliseer(bewaard);
+    } catch (e) {
+      console.warn("Opgeslagen gegevens onleesbaar; standaardgegevens gebruikt.", e);
+    }
+  }
+  return normaliseer(standaardData());
+}
+
+/** Vult ontbrekende velden aan en rekent afgeleide waarden opnieuw uit. */
+function normaliseer(d) {
+  const basis = standaardData();
+  d.reis = Object.assign({}, basis.reis, d.reis || {});
+  for (const sleutel of ["plekken", "vluchten", "uitgaven", "todos", "paklijst"]) {
+    if (!Array.isArray(d[sleutel])) d[sleutel] = [];
+  }
+  if (!d.dagNotities || typeof d.dagNotities !== "object") d.dagNotities = {};
+  d.uitgaven.forEach((u) => { if (typeof u.betaald !== "boolean") u.betaald = true; });
+  d.plekken.forEach((p) => { if (p.gemTemp == null && p.aprilGem != null) p.gemTemp = p.aprilGem; });
+  d.startVersie = d.startVersie || basis.startVersie;
+  d.versie = 1;
+  herbereken(d);
+  return d;
+}
+
+/**
+ * Rekent de aankomstdatum van elke plek door vanaf de vertrekdatum,
+ * zet de terugreisdatum en bouwt de lijst met reistrajecten opnieuw op.
+ */
+function herbereken(d = data) {
+  let datum = d.reis.vertrek;
+  d.plekken.forEach((p) => {
+    p.nachten = Math.max(1, parseInt(p.nachten, 10) || 1);
+    p.van = datum;
+    datum = plusDagen(datum, p.nachten);
+  });
+  d.reis.terug = datum;
+
+  d.trajecten = [];
+  d.plekken.forEach((p, i) => {
+    const volgende = d.plekken[i + 1];
+    if (volgende) {
+      d.trajecten.push({
+        id: `t${p.id}-${volgende.id}`, vanId: p.id, naarId: volgende.id,
+        van: p.naam, naar: volgende.naam, datum: volgende.van,
+        vervoer: p.vervoerNaarVolgende || "auto", duur: p.reistijdNaarVolgende || ""
+      });
+    }
+  });
+  const laatste = d.plekken[d.plekken.length - 1];
+  if (laatste) {
+    d.trajecten.push({
+      id: `t${laatste.id}-luchthaven`, vanId: laatste.id, naarId: null,
+      van: laatste.naam, naar: d.reis.luchthavenTerug, datum: d.reis.terug,
+      vervoer: "auto", duur: d.reis.reistijdNaarLuchthaven || ""
+    });
+  }
+}
+
+/** Slaat alles op en tekent het actieve scherm opnieuw. */
+function bewaar({ teken = true } = {}) {
+  herbereken();
+  opslag.schrijf(OPSLAG_SLEUTEL, JSON.stringify(data));
+  if (teken) tekenActiefScherm();
+}
+
+/* Cache voor weer en vluchten (los van de reisgegevens, niet in de back-up). */
+let cache = (() => {
+  try { return JSON.parse(opslag.lees(CACHE_SLEUTEL)) || { weer: {}, vlucht: {} }; } catch (e) { return { weer: {}, vlucht: {} }; }
+})();
+if (!cache.route) cache.route = {};
+function bewaarCache() { opslag.schrijf(CACHE_SLEUTEL, JSON.stringify(cache)); }
+
+/* ---------------------------------------------------------------------
+   3. AFGELEIDE GEGEVENS
+   --------------------------------------------------------------------- */
+
+/** De plek waar je op datum `iso` overnacht, of null. */
+function plekOpDatum(iso) {
+  return data.plekken.find((p) => iso >= p.van && iso < plusDagen(p.van, p.nachten)) || null;
+}
+
+/** Fase van de reis: "voor", "tijdens" of "na". */
+function reisFase(iso = vandaag()) {
+  if (iso < data.reis.vertrek) return "voor";
+  if (iso > data.reis.terug) return "na";
+  return "tijdens";
+}
+
+/** Lijst van alle reisdagen met wat er die dag gebeurt. */
+function reisdagen() {
+  const dagen = [];
+  const totaal = dagenTussen(data.reis.vertrek, data.reis.terug);
+  const heen = data.vluchten.find((v) => v.soort === "heen");
+  const terug = data.vluchten.find((v) => v.soort === "terug");
+
+  for (let i = 0; i <= totaal; i++) {
+    const datum = plusDagen(data.reis.vertrek, i);
+    const plek = plekOpDatum(datum);
+    const traject = data.trajecten.find((t) => t.datum === datum);
+    let wat, vervoer = "", duur = "", kleur = plek ? plek.kleur : "#8F8A80";
+
+    if (i === 0) {
+      wat = `${heen ? heen.van : "Nederland"} → ${plek ? plek.naam : "Marokko"}`;
+      vervoer = `vlucht${heen && heen.nummer ? " " + heen.nummer : ""}`;
+      duur = heen && heen.vertrekTijd ? `${heen.vertrekTijd}–${heen.aankomstTijd || "?"}` : "± 4 u";
+    } else if (i === totaal && traject) {
+      wat = `${traject.van} → ${traject.naar} → ${terug ? terug.naar : "huis"}`;
+      vervoer = `${traject.vervoer}, daarna vlucht${terug && terug.nummer ? " " + terug.nummer : ""}`;
+      duur = traject.duur;
+      kleur = "#8F8A80";
+    } else if (traject) {
+      wat = `${traject.van} → ${traject.naar}`;
+      vervoer = traject.vervoer;
+      duur = traject.duur;
+    } else {
+      wat = plek ? `Verblijf in ${plek.naam}` : "Vrije dag";
+      vervoer = "";
+    }
+    dagen.push({ datum, wat, vervoer, duur, kleur, dagNr: i + 1, notitie: data.dagNotities[datum] || "" });
+  }
+  return dagen;
+}
+
+/** Totaal uitgegeven in euro. */
+function naarEuro(uitgave) {
+  const bedrag = Number(uitgave.bedrag) || 0;
+  return uitgave.valuta === "MAD" ? bedrag / (Number(data.reis.koers) || 1) : bedrag;
+}
+function totaalBesteed() {
+  return data.uitgaven.reduce((som, u) => som + naarEuro(u), 0);
+}
+/** Deel van de uitgaven dat nog betaald moet worden, in euro. */
+function totaalOpen() {
+  return data.uitgaven.filter((u) => !u.betaald).reduce((som, u) => som + naarEuro(u), 0);
+}
+
+function voortgang(lijst) {
+  const klaar = lijst.filter((x) => x.klaar).length;
+  return { klaar, totaal: lijst.length, procent: lijst.length ? Math.round((klaar / lijst.length) * 100) : 0 };
+}
+
+/* ---------------------------------------------------------------------
+   4. EXTERNE GEGEVENS
+   --------------------------------------------------------------------- */
+
+/* ----- 4a. Weer via Open-Meteo (gratis, geen sleutel) ----- */
+
+const WEER_CODES = [
+  { codes: [0], label: "Zonnig", icoon: "w-sun" },
+  { codes: [1, 2], label: "Licht bewolkt", icoon: "w-partly" },
+  { codes: [3], label: "Bewolkt", icoon: "w-cloud" },
+  { codes: [45, 48], label: "Mist", icoon: "w-fog" },
+  { codes: [51, 53, 55, 56, 57], label: "Motregen", icoon: "w-rain" },
+  { codes: [61, 63, 65, 66, 67, 80, 81, 82], label: "Regen", icoon: "w-rain" },
+  { codes: [71, 73, 75, 77, 85, 86], label: "Sneeuw", icoon: "w-snow" },
+  { codes: [95, 96, 99], label: "Onweer", icoon: "w-storm" }
+];
+function weerInfo(code) {
+  return WEER_CODES.find((w) => w.codes.includes(code)) || { label: "Onbekend", icoon: "w-cloud" };
+}
+
+const WEER_CACHE_MS = 3 * 60 * 60 * 1000; // 3 uur
+let weerStatus = "rust"; // rust | laden | klaar | fout
+
+async function haalWeerOp(forceer = false) {
+  weerStatus = "laden";
+  const taken = data.plekken.map(async (p) => {
+    const sleutel = `${Number(p.lat).toFixed(2)},${Number(p.lon).toFixed(2)}`;
+    const bewaard = cache.weer[sleutel];
+    if (!forceer && bewaard && Date.now() - bewaard.tijd < WEER_CACHE_MS) return;
+    const url = "https://api.open-meteo.com/v1/forecast" +
+      `?latitude=${encodeURIComponent(p.lat)}&longitude=${encodeURIComponent(p.lon)}` +
+      "&current=temperature_2m,weather_code" +
+      "&daily=weather_code,temperature_2m_max,temperature_2m_min" +
+      "&timezone=auto&forecast_days=16";
+    const antwoord = await fetch(url);
+    if (!antwoord.ok) throw new Error(`Open-Meteo ${antwoord.status}`);
+    const json = await antwoord.json();
+    cache.weer[sleutel] = { tijd: Date.now(), json };
+  });
+  const resultaten = await Promise.allSettled(taken);
+  weerStatus = resultaten.some((r) => r.status === "rejected") ? "fout" : "klaar";
+  bewaarCache();
+  if (actiefScherm === "overzicht") tekenOverzicht();
+}
+
+/** Weergegevens voor één plek: verwachting voor de verblijfsdagen, of de april-gemiddelde. */
+function weerVoorPlek(p) {
+  const sleutel = `${Number(p.lat).toFixed(2)},${Number(p.lon).toFixed(2)}`;
+  const json = cache.weer[sleutel] && cache.weer[sleutel].json;
+  const resultaat = { nu: null, dag: null };
+  if (!json) return resultaat;
+  if (json.current) resultaat.nu = { temp: Math.round(json.current.temperature_2m), code: json.current.weather_code };
+  const daily = json.daily;
+  if (daily && daily.time) {
+    const vanaf = p.van > vandaag() ? p.van : vandaag();
+    const eind = plusDagen(p.van, p.nachten);
+    const index = daily.time.findIndex((t) => t >= vanaf && t < eind);
+    if (index >= 0) {
+      resultaat.dag = {
+        datum: daily.time[index],
+        max: Math.round(daily.temperature_2m_max[index]),
+        min: Math.round(daily.temperature_2m_min[index]),
+        code: daily.weather_code[index]
+      };
+    }
+  }
+  return resultaat;
+}
+
+/* ----- 4b. Vluchtstatus via AeroDataBox (RapidAPI) ----- */
+
+const STATUS_NL = {
+  Unknown: "Onbekend", Expected: "Gepland", EnRoute: "Onderweg", CheckIn: "Inchecken",
+  Boarding: "Instappen", GateClosed: "Gate dicht", Departed: "Vertrokken", Delayed: "Vertraagd",
+  Approaching: "Landt bijna", Arrived: "Geland", Canceled: "Geannuleerd", Diverted: "Uitgeweken",
+  CanceledUncertain: "Mogelijk geannuleerd"
+};
+
+let vluchtMelding = {}; // per vlucht-id: tekst bij niet-ophalen
+
+function vluchtApiActief() {
+  return Boolean(CONFIG.vluchtApi && CONFIG.vluchtApi.sleutel);
+}
+
+async function haalVluchtenOp(forceer = false) {
+  const api = CONFIG.vluchtApi || {};
+  const vandaagIso = vandaag();
+  for (const v of data.vluchten) {
+    vluchtMelding[v.id] = "";
+    if (!v.nummer) { vluchtMelding[v.id] = "Vluchtnummer nog invullen bij Instellingen."; continue; }
+    if (!vluchtApiActief()) { vluchtMelding[v.id] = "Live status staat uit (geen API-sleutel in config.js)."; continue; }
+    const dagenTot = dagenTussen(vandaagIso, v.datum);
+    if (dagenTot > (api.dagenVooraf ?? 2)) {
+      vluchtMelding[v.id] = `Live status vanaf ${kortDatum(plusDagen(v.datum, -(api.dagenVooraf ?? 2)))}.`;
+      continue;
+    }
+    if (dagenTot < -1) continue; // vlucht is voorbij
+
+    const sleutel = `${v.nummer}_${v.datum}`;
+    const bewaard = cache.vlucht[sleutel];
+    if (!forceer && bewaard && Date.now() - bewaard.tijd < (api.cacheMinuten ?? 15) * 60000) continue;
+
+    try {
+      const nummer = encodeURIComponent(v.nummer.replace(/\s+/g, ""));
+      const antwoord = await fetch(`https://${api.host}/flights/number/${nummer}/${v.datum}?withAircraftImage=false&withLocation=false`, {
+        headers: { "X-RapidAPI-Key": api.sleutel, "X-RapidAPI-Host": api.host }
+      });
+      if (antwoord.status === 204) { vluchtMelding[v.id] = "Vlucht niet gevonden voor deze datum."; continue; }
+      if (!antwoord.ok) throw new Error(`HTTP ${antwoord.status}`);
+      const lijst = await antwoord.json();
+      const vlucht = (Array.isArray(lijst) ? lijst : [])
+        .find((f) => f.departure && f.departure.airport && f.departure.airport.iata === v.van) || (lijst && lijst[0]);
+      if (!vlucht) { vluchtMelding[v.id] = "Vlucht niet gevonden voor deze datum."; continue; }
+      cache.vlucht[sleutel] = { tijd: Date.now(), vlucht };
+    } catch (e) {
+      console.warn("Vluchtstatus niet opgehaald", e);
+      vluchtMelding[v.id] = "Vluchtstatus is nu niet bereikbaar. Geplande tijden worden getoond.";
+    }
+  }
+  bewaarCache();
+  if (actiefScherm === "overzicht") tekenOverzicht();
+}
+
+/** "2027-04-10 08:35+02:00" → "08:35" */
+function tijdUit(lokaal) {
+  const m = String(lokaal || "").match(/(\d{2}:\d{2})/);
+  return m ? m[1] : "";
+}
+
+/** Live gegevens voor één vlucht, of null. */
+function liveVlucht(v) {
+  const b = cache.vlucht[`${v.nummer}_${v.datum}`];
+  if (!b) return null;
+  const f = b.vlucht;
+  const dep = f.departure || {}, arr = f.arrival || {};
+  const gepland = dep.scheduledTime && dep.scheduledTime.utc;
+  const verwacht = (dep.revisedTime || dep.runwayTime || {}).utc;
+  let vertragingMin = 0;
+  if (gepland && verwacht) vertragingMin = Math.round((new Date(verwacht.replace(" ", "T")) - new Date(gepland.replace(" ", "T"))) / 60000);
+  return {
+    status: STATUS_NL[f.status] || f.status || "Onbekend",
+    ruweStatus: f.status,
+    vertrek: tijdUit((dep.revisedTime || dep.scheduledTime || {}).local),
+    aankomst: tijdUit((arr.revisedTime || arr.predictedTime || arr.scheduledTime || {}).local),
+    gate: dep.gate || "", terminal: dep.terminal || "",
+    vertragingMin, bijgewerkt: b.tijd
+  };
+}
+
+/* ----- 4c. Route over de weg via OSRM (gratis, geen sleutel) -----
+   Per rit wordt één keer de route opgehaald en bewaard, zodat de kaart
+   daarna ook offline de wegen toont. Lukt het niet, dan blijft het een
+   rechte stippellijn. */
+
+const OSRM_URL = "https://router.project-osrm.org/route/v1/driving/";
+let routesBezig = false;
+
+function routeSleutel(a, b) {
+  return `${(+a.lat).toFixed(3)},${(+a.lon).toFixed(3)}>${(+b.lat).toFixed(3)},${(+b.lon).toFixed(3)}`;
+}
+
+/** Bewaarde route tussen twee plekken, of null. */
+function routeTussen(a, b) {
+  return cache.route[routeSleutel(a, b)] || null;
+}
+
+async function haalRoutesOp() {
+  if (routesBezig) return;
+  routesBezig = true;
+  let nieuw = false;
+  try {
+    for (let i = 0; i < data.plekken.length - 1; i++) {
+      const a = data.plekken[i], b = data.plekken[i + 1];
+      if (![a.lat, a.lon, b.lat, b.lon].every((x) => Number.isFinite(+x))) continue;
+      const sleutel = routeSleutel(a, b);
+      if (cache.route[sleutel]) continue;
+      try {
+        const url = `${OSRM_URL}${+a.lon},${+a.lat};${+b.lon},${+b.lat}?overview=full&geometries=geojson`;
+        const antwoord = await fetch(url);
+        if (!antwoord.ok) throw new Error(`OSRM ${antwoord.status}`);
+        const json = await antwoord.json();
+        const r = json.routes && json.routes[0];
+        if (!r) continue;
+        // Punten uitdunnen tot ±300 per rit; ruim genoeg voor de kaart.
+        const ruw = r.geometry.coordinates;
+        const stap = Math.max(1, Math.ceil(ruw.length / 300));
+        const punten = ruw.filter((_, k) => k % stap === 0 || k === ruw.length - 1)
+          .map(([lon, lat]) => [Math.round(lat * 1e5) / 1e5, Math.round(lon * 1e5) / 1e5]);
+        cache.route[sleutel] = { punten, km: Math.round(r.distance / 1000), uren: r.duration / 3600 };
+        nieuw = true;
+      } catch (e) {
+        console.info("Route niet opgehaald:", e.message);
+      }
+    }
+  } finally {
+    routesBezig = false;
+  }
+  if (nieuw) {
+    bewaarCache();
+    if (actiefScherm === "route") tekenRoute();
+  }
+}
+
+/* ---------------------------------------------------------------------
+   5. SCHERMEN
+   --------------------------------------------------------------------- */
+
+let actiefScherm = "overzicht";
+
+function tekenActiefScherm() {
+  if (!data) return;
+  $("#topbar-title").textContent = data.reis.titel || "Marokko";
+  ({ overzicht: tekenOverzicht, route: tekenRoute, budget: tekenBudget, lijsten: tekenLijsten })[actiefScherm]();
+}
+
+/* ===== 5a. OVERZICHT ===== */
+
+function tekenOverzicht() {
+  const el = $("#scherm-overzicht");
+  const vandaagIso = vandaag();
+  const fase = reisFase(vandaagIso);
+  $("#topbar-kicker").textContent = `${kortDatum(data.reis.vertrek)} – ${kortDatum(data.reis.terug)} · ${data.reis.reizigers} reiziger${data.reis.reizigers == 1 ? "" : "s"}`;
+
+  el.innerHTML = `
+    <h2 class="sr-only">Overzicht</h2>
+    <div class="bento">
+      ${tegelAftellen(fase, vandaagIso)}
+      ${tegelVandaag(fase, vandaagIso)}
+      ${tegelVluchten()}
+      ${tegelWeer()}
+      ${tegelKalender(vandaagIso)}
+      ${tegelBudgetKort()}
+      ${tegelVoortgang("To-do's", data.todos, "tegel--wit", "lijsten")}
+      ${tegelVoortgang("Paklijst", data.paklijst, "tegel--donker", "lijsten")}
+    </div>`;
+
+  el.querySelectorAll("[data-ga-naar]").forEach((knop) =>
+    knop.addEventListener("click", () => gaNaar(knop.dataset.gaNaar)));
+  const vernieuw = $("#btn-vernieuw-vlucht", el);
+  if (vernieuw) vernieuw.addEventListener("click", () => { toon("Vluchtstatus wordt vernieuwd…"); haalVluchtenOp(true); });
+  const vernieuwWeer = $("#btn-vernieuw-weer", el);
+  if (vernieuwWeer) vernieuwWeer.addEventListener("click", () => { toon("Weer wordt vernieuwd…"); haalWeerOp(true); });
+}
+
+function tegelAftellen(fase, vandaagIso) {
+  if (fase === "voor") {
+    const n = dagenTussen(vandaagIso, data.reis.vertrek);
+    return `
+      <article class="tegel tegel--saffraan tegel--breed" aria-label="Aftellen">
+        <p class="tegel__label">Nog</p>
+        <p class="tegel__groot">${n}<span class="tegel__middel"> ${n === 1 ? "dag" : "dagen"}</span></p>
+        <p class="tegel__sub">tot vertrek op ${dagDatum(data.reis.vertrek)}</p>
+      </article>`;
+  }
+  if (fase === "tijdens") {
+    const dag = dagenTussen(data.reis.vertrek, vandaagIso) + 1;
+    const totaal = dagenTussen(data.reis.vertrek, data.reis.terug) + 1;
+    return `
+      <article class="tegel tegel--saffraan tegel--breed" aria-label="Reisdag">
+        <p class="tegel__label">Onderweg</p>
+        <p class="tegel__groot">Dag ${dag}<span class="tegel__middel"> van ${totaal}</span></p>
+        <div class="balk" aria-hidden="true"><span style="width:${Math.round((dag / totaal) * 100)}%"></span></div>
+      </article>`;
+  }
+  return `
+    <article class="tegel tegel--saffraan tegel--breed" aria-label="Reis voorbij">
+      <p class="tegel__label">Welkom thuis</p>
+      <p class="tegel__middel">De reis is voorbij</p>
+      <p class="tegel__sub">Terug sinds ${dagDatum(data.reis.terug)}. Bekijk je uitgaven bij Budget.</p>
+    </article>`;
+}
+
+function tegelVandaag(fase, vandaagIso) {
+  let plek, kop, sub;
+  if (fase === "tijdens") {
+    plek = plekOpDatum(vandaagIso);
+    const traject = data.trajecten.find((t) => t.datum === vandaagIso);
+    kop = plek ? plek.naam : "Op weg naar huis";
+    sub = traject ? `Vandaag: ${traject.van} → ${traject.naar} (${traject.duur || "?"}, ${traject.vervoer})` :
+      plek ? `Nacht ${dagenTussen(plek.van, vandaagIso) + 1} van ${plek.nachten}` : "";
+  } else if (fase === "voor") {
+    plek = data.plekken[0];
+    kop = plek ? plek.naam : "Nog geen route";
+    sub = plek ? `${kortDatum(plek.van)} – ${kortDatum(plusDagen(plek.van, plek.nachten))} · ${plek.nachten} ${plek.nachten == 1 ? "nacht" : "nachten"}` : "Voeg plekken toe bij Route";
+  } else {
+    plek = data.plekken[data.plekken.length - 1];
+    kop = `${data.plekken.length} plekken`;
+    sub = `${dagenTussen(data.reis.vertrek, data.reis.terug)} nachten in Marokko`;
+  }
+  const kleur = plek ? geldigeKleur(plek.kleur) : "#CFE3D0";
+  return `
+    <article class="tegel tegel--breed" style="background:${kleur};color:${tekstKleur(kleur)}" aria-label="Huidige plek">
+      <p class="tegel__label">${icoon("i-pin")} ${fase === "tijdens" ? "Jij bent hier" : fase === "voor" ? "Eerste stop" : "Gereisd"}</p>
+      <p class="tegel__middel">${esc(kop)}</p>
+      <p class="tegel__sub">${esc(sub)}</p>
+      ${plek && plek.verblijf ? `<p class="tegel__sub zacht">Verblijf: ${esc(plek.verblijf)}</p>` : ""}
+      <div class="btn-rij"><button class="btn btn--licht btn--klein" type="button" data-ga-naar="route">${icoon("i-map")} Bekijk route</button></div>
+    </article>`;
+}
+
+function tegelVluchten() {
+  const rijen = data.vluchten.map((v) => {
+    const live = liveVlucht(v);
+    const vertrek = (live && live.vertrek) || v.vertrekTijd || "--:--";
+    const aankomst = (live && live.aankomst) || v.aankomstTijd || "--:--";
+    let status = "";
+    if (live) {
+      const klasse = /Canceled|Diverted/.test(live.ruweStatus) ? "chip--slecht" :
+        live.vertragingMin >= 15 || live.ruweStatus === "Delayed" ? "chip--let" : "chip--goed";
+      const tekst = live.vertragingMin >= 15 ? `${live.status} · +${live.vertragingMin} min` :
+        (live.ruweStatus === "Expected" || live.ruweStatus === "Unknown") ? "Op tijd" : live.status;
+      status = `<span class="chip ${klasse}">${esc(tekst)}</span>
+        ${live.gate ? `<span class="chip">Gate ${esc(live.gate)}</span>` : ""}
+        ${live.terminal ? `<span class="chip">Terminal ${esc(live.terminal)}</span>` : ""}`;
+    } else if (vluchtMelding[v.id]) {
+      status = `<span>${esc(vluchtMelding[v.id])}</span>`;
+    }
+    return `
+      <div class="vlucht">
+        <div>
+          <div class="vlucht__code">${esc(v.van || "???")}</div>
+          <div class="vlucht__tijd">${esc(vertrek)}</div>
+        </div>
+        <div class="vlucht__mid">${icoon("i-plane")}${esc(v.nummer || (v.soort === "heen" ? "Heen" : "Terug"))}<br>${kortDatum(v.datum)}</div>
+        <div class="vlucht__rechts">
+          <div class="vlucht__code">${esc(v.naar || "???")}</div>
+          <div class="vlucht__tijd">${esc(aankomst)}</div>
+        </div>
+        <div class="vlucht__status">${status}</div>
+      </div>`;
+  }).join("");
+
+  return `
+    <article class="tegel tegel--blauw tegel--breed" aria-label="Vluchten">
+      <div class="tegel-kop">
+        <p class="tegel__label">${icoon("i-plane")} Vluchten</p>
+        ${vluchtApiActief() ? `<button class="icon-btn icon-btn--plat" style="color:#fff" type="button" id="btn-vernieuw-vlucht" aria-label="Vluchtstatus vernieuwen">${icoon("i-refresh")}</button>` : ""}
+      </div>
+      ${rijen || `<p>Nog geen vluchten. Voeg ze toe bij Instellingen.</p>`}
+    </article>`;
+}
+
+function tegelWeer() {
+  const rijen = data.plekken.map((p) => {
+    const w = weerVoorPlek(p);
+    let rechts, info;
+    if (w.dag) {
+      const wi = weerInfo(w.dag.code);
+      rechts = `${icoon(wi.icoon)}${w.dag.max}°`;
+      info = `${dagDatum(w.dag.datum)} · ${wi.label} · min ${w.dag.min}°`;
+    } else {
+      const maand = MAANDEN_LANG[naarDatum(p.van).getMonth()];
+      rechts = `<span style="font-size:.85rem;font-family:var(--font-tekst);font-weight:500">gem. ${p.gemTemp != null && p.gemTemp !== "" ? esc(p.gemTemp) + "°" : "?"}</span>`;
+      info = `Verwachting volgt · gem. max. in ${maand}${w.nu ? ` · nu ${w.nu.temp}°` : ""}`;
+    }
+    return `
+      <li class="weer-rij">
+        <span class="stip" style="background:${geldigeKleur(p.kleur)}" aria-hidden="true"></span>
+        <div><div class="weer-rij__naam">${esc(p.naam)}</div><div class="weer-rij__info">${info}</div></div>
+        <div class="weer-rij__temp">${rechts}</div>
+      </li>`;
+  }).join("");
+  const melding = weerStatus === "fout" ? `<p class="melding">Weer kon niet (volledig) worden opgehaald. Probeer het later opnieuw.</p>` :
+    weerStatus === "laden" ? `<p class="hint">Weer wordt geladen…</p>` : "";
+  return `
+    <article class="tegel tegel--mint tegel--breed tegel--hoog" aria-label="Weer per plek">
+      <div class="tegel-kop">
+        <p class="tegel__label">${icoon("w-partly")} Weer per plek</p>
+        <button class="icon-btn icon-btn--plat" type="button" id="btn-vernieuw-weer" aria-label="Weer vernieuwen">${icoon("i-refresh")}</button>
+      </div>
+      <ul class="weer-lijst">${rijen || "<li class='leeg'>Nog geen plekken.</li>"}</ul>
+      ${melding}
+      <p class="hint" style="margin-top:8px">Bron: Open-Meteo</p>
+    </article>`;
+}
+
+function tegelKalender(vandaagIso) {
+  if (!data.plekken.length) return "";
+  // Alle maanden waarin de reis valt.
+  const maanden = [];
+  let d = naarDatum(data.reis.vertrek);
+  d.setDate(1);
+  const eind = naarDatum(data.reis.terug);
+  while (d <= eind) {
+    maanden.push([d.getFullYear(), d.getMonth()]);
+    d = new Date(d.getFullYear(), d.getMonth() + 1, 1, 12);
+  }
+
+  const tabellen = maanden.map(([jaar, maand]) => {
+    const eerste = new Date(jaar, maand, 1, 12);
+    const aantal = new Date(jaar, maand + 1, 0, 12).getDate();
+    const start = (eerste.getDay() + 6) % 7; // maandag = 0
+    let cellen = "", dag = 1 - start;
+    for (let week = 0; week < 6 && dag <= aantal; week++) {
+      cellen += "<tr>";
+      for (let k = 0; k < 7; k++, dag++) {
+        if (dag < 1 || dag > aantal) { cellen += "<td></td>"; continue; }
+        const iso = naarIso(new Date(jaar, maand, dag, 12));
+        const plek = plekOpDatum(iso);
+        const isTerug = iso === data.reis.terug;
+        const klassen = [(plek || isTerug) ? "reis" : "", iso === vandaagIso ? "vandaag" : ""].join(" ");
+        const bg = plek ? geldigeKleur(plek.kleur) : isTerug ? "#E3E0D8" : "";
+        const stijl = bg ? `style="background:${bg};color:${tekstKleur(bg)}"` : "";
+        const label = plek ? `${dag} ${MAANDEN_LANG[maand]}, ${plek.naam}` : isTerug ? `${dag} ${MAANDEN_LANG[maand]}, terugreis` : "";
+        cellen += `<td class="${klassen}" ${stijl}>${label ? `<span aria-label="${esc(label)}">${dag}</span>` : dag}</td>`;
+      }
+      cellen += "</tr>";
+    }
+    return `
+      <table class="kal">
+        <caption>${MAANDEN_LANG[maand]} ${jaar}</caption>
+        <thead><tr>${["ma", "di", "wo", "do", "vr", "za", "zo"].map((x) => `<th scope="col">${x}</th>`).join("")}</tr></thead>
+        <tbody>${cellen}</tbody>
+      </table>`;
+  }).join("");
+
+  const legenda = data.plekken.map((p) =>
+    `<span><i style="background:${geldigeKleur(p.kleur)}"></i>${esc(p.naam)}</span>`).join("");
+  return `
+    <article class="tegel tegel--breed" aria-label="Kalender">
+      <p class="tegel__label">Kalender</p>
+      ${tabellen}
+      <div class="kal-legenda">${legenda}<span><i style="background:#E3E0D8"></i>Terugreis</span></div>
+    </article>`;
+}
+
+function tegelBudgetKort() {
+  const besteed = totaalBesteed();
+  const budget = Number(data.reis.budget) || 0;
+  const procent = budget ? Math.min(100, Math.round((besteed / budget) * 100)) : 0;
+  return `
+    <article class="tegel tegel--terracotta tegel--breed" aria-label="Budget">
+      <p class="tegel__label">${icoon("i-wallet")} Budget</p>
+      <p class="tegel__middel">${euro(budget - besteed)} <span style="font-size:1rem;font-weight:500">over</span></p>
+      <p class="tegel__sub">${euro(besteed)} uitgegeven of geboekt van ${euro(budget)} (${procent}%)</p>
+      <div class="balk" aria-hidden="true"><span style="width:${procent}%"></span></div>
+      <p class="tegel__sub"><strong>${euro(totaalOpen())}</strong> nog te betalen</p>
+      <div class="btn-rij"><button class="btn btn--licht btn--klein" type="button" data-ga-naar="budget">${icoon("i-plus")} Uitgave</button></div>
+    </article>`;
+}
+
+function tegelVoortgang(titel, lijst, klasse, doel) {
+  const v = voortgang(lijst);
+  return `
+    <article class="tegel ${klasse}" aria-label="${titel}">
+      <p class="tegel__label">${icoon("i-list")} ${titel}</p>
+      <p class="tegel__groot">${v.procent}<span class="tegel__middel">%</span></p>
+      <p class="tegel__sub">${v.klaar} van ${v.totaal} klaar</p>
+      <div class="balk" aria-hidden="true" ${klasse === "tegel--donker" ? 'style="background:rgba(255,255,255,.25)"' : ""}>
+        <span style="width:${v.procent}%;${klasse === "tegel--donker" ? "background:#F4C430" : ""}"></span></div>
+      <div class="btn-rij"><button class="btn ${klasse === "tegel--donker" ? "btn--licht" : ""} btn--klein" type="button" data-ga-naar="${doel}">Open</button></div>
+    </article>`;
+}
+
+/* ===== 5b. ROUTE ===== */
+
+let kaart = null;          // Leaflet-kaart (wordt één keer gemaakt)
+let kaartLaag = null;      // laag met pins en lijn
+
+function tekenRoute() {
+  const el = $("#scherm-route");
+  const vandaagIso = vandaag();
+  const nuPlek = reisFase(vandaagIso) === "tijdens" ? plekOpDatum(vandaagIso) : null;
+  $("#topbar-kicker").textContent = `${data.plekken.length} plekken · ${dagenTussen(data.reis.vertrek, data.reis.terug)} nachten`;
+
+  el.innerHTML = `
+    <h2 class="sr-only">Route</h2>
+    <div class="kaart" id="kaart" role="region" aria-label="Kaart van de route"></div>
+    <p class="hint" id="kaart-hint" aria-live="polite" style="margin:8px 4px 0"></p>
+    ${nuPlek ? "" : `<p class="hint" style="margin:8px 4px 0">Tijdens de reis toont de kaart "Jij bent hier".</p>`}
+
+    <div class="sectie-kop"><h2>Tijdbalk</h2></div>
+    <div class="tegel" style="padding:12px">
+      <div class="tijdbalk-wrap" tabindex="0" aria-label="Tijdbalk op schaal, scroll horizontaal">
+        ${tijdbalkHtml(nuPlek)}
+      </div>
+      <p class="hint tl-legenda"><span><span class="tl-legenda__nacht" aria-hidden="true"></span> nacht (20:00–07:00)</span><span><span class="tl-legenda__rit" aria-hidden="true"></span> onderweg</span><span>breedte = echte duur</span></p>
+    </div>
+
+    <div class="sectie-kop"><h2>Reisdagen</h2></div>
+    <div class="tegel"><ol class="dagen">${reisdagen().map((d) => `
+      <li class="dag ${d.datum === vandaagIso ? "vandaag" : ""}">
+        <div class="dag__datum"><small>${DAGEN_KORT[naarDatum(d.datum).getDay()]}</small>${kortDatum(d.datum)}</div>
+        <div>
+          <div class="dag__wat"><span class="stip" style="display:inline-block;width:10px;height:10px;border-radius:50%;background:${geldigeKleur(d.kleur)};margin-right:6px" aria-hidden="true"></span>${esc(d.wat)}</div>
+          <div class="dag__meta">Dag ${d.dagNr}${d.vervoer ? ` · ${esc(d.vervoer)}` : ""}${d.duur ? ` · ${esc(d.duur)}` : ""}</div>
+          ${d.notitie ? `<div class="dag__notitie">${esc(d.notitie)}</div>` : ""}
+        </div>
+        <button class="icon-btn icon-btn--plat" type="button" data-dag="${d.datum}" aria-label="Programma ${dagDatum(d.datum)} bewerken">${icoon("i-edit")}</button>
+      </li>`).join("")}</ol></div>
+
+    <div class="sectie-kop">
+      <h2>Plekken</h2>
+      <button class="btn btn--klein" type="button" id="btn-plek-nieuw">${icoon("i-plus")} Plek</button>
+    </div>
+    <div class="bento">${data.plekken.map((p, i) => plekTegelHtml(p, i, nuPlek)).join("")}</div>`;
+
+  $("#btn-plek-nieuw", el).addEventListener("click", () => bewerkPlek(null));
+  el.querySelectorAll("[data-dag]").forEach((knop) => knop.addEventListener("click", () => bewerkDag(knop.dataset.dag)));
+  el.querySelectorAll("[data-plek-actie]").forEach((knop) => knop.addEventListener("click", () => {
+    const id = knop.dataset.id;
+    const index = data.plekken.findIndex((p) => String(p.id) === id);
+    const actie = knop.dataset.plekActie;
+    if (actie === "bewerk") bewerkPlek(data.plekken[index]);
+    if (actie === "op" && index > 0) { [data.plekken[index - 1], data.plekken[index]] = [data.plekken[index], data.plekken[index - 1]]; bewaar(); }
+    if (actie === "neer" && index < data.plekken.length - 1) { [data.plekken[index + 1], data.plekken[index]] = [data.plekken[index], data.plekken[index + 1]]; bewaar(); }
+  }));
+
+  // Scroll de tijdbalk naar het moment van nu.
+  const nuLijn = $(".tl-nu", el);
+  if (nuLijn) nuLijn.closest(".tijdbalk-wrap").scrollLeft = nuLijn.offsetLeft - 80;
+
+  tekenKaart(nuPlek);
+  haalRoutesOp();
+}
+
+/* ----- Tijdbalk op schaal -----
+   Alles staat op één tijdas in uren: een verblijf loopt van aankomst tot
+   vertrek, een rit duurt zo lang als de reistijd. Zo zie je in één
+   oogopslag hoe lang je ergens bent en hoe lang je onderweg bent. */
+
+const TL_PX_PER_UUR = 7;            // breedte van één uur in pixels (1 dag = 168 px)
+const TL_STANDAARD_VERTREK = "09:00";
+
+/** "13:00" → 13, "08:45" → 8,75 */
+function tijdNaarUren(tijd, standaard = 12) {
+  const m = String(tijd || "").match(/^(\d{1,2}):(\d{2})/);
+  return m ? +m[1] + +m[2] / 60 : standaard;
+}
+
+/** Uren uit een tekst als "± 3,5 u" of "± 1u50 + 1,5 u". Tijdstippen als "12:00" tellen niet mee. */
+function urenUitTekst(tekst) {
+  let totaal = 0, gevonden = false;
+  String(tekst || "").replace(/(\d+(?:[.,]\d+)?)\s*u(?:ur)?(?:\s*(\d{1,2})(?!\s*[:\d]))?/gi, (_, u, min) => {
+    totaal += parseFloat(u.replace(",", ".")) + (min ? +min / 60 : 0);
+    gevonden = true;
+  });
+  String(tekst || "").replace(/(\d+)\s*min/gi, (_, min) => { totaal += +min / 60; gevonden = true; });
+  return gevonden ? totaal : NaN;
+}
+
+/** Reisduur in uren van plek p naar de volgende. */
+function reisUren(p) {
+  if (p.reisUren !== "" && p.reisUren != null && Number.isFinite(+p.reisUren)) return +p.reisUren;
+  const uitTekst = urenUitTekst(p.reistijdNaarVolgende);
+  return Number.isFinite(uitTekst) ? uitTekst : 3;
+}
+
+/** "3,5 u" / "45 min" */
+function urenTekst(uren) {
+  if (uren < 1) return `${Math.round(uren * 60)} min`;
+  const h = Math.floor(uren), m = Math.round((uren - h) * 60);
+  return m ? `${h}u${String(m).padStart(2, "0")}` : `${h} u`;
+}
+
+/** Bouwt de lijst met blokken (verblijf / rit / vlucht) met begin en eind in uren vanaf dag 1, 00:00. */
+function tijdlijnBlokken() {
+  const start = data.reis.vertrek;
+  const uurOp = (iso, tijd, standaard) => dagenTussen(start, iso) * 24 + tijdNaarUren(tijd, standaard);
+  const heen = data.vluchten.find((v) => v.soort === "heen");
+  const terug = data.vluchten.find((v) => v.soort === "terug");
+  const blokken = [];
+
+  // Heenvlucht: bekende tijden, anders aankomst rond 15:00 aangenomen.
+  let tijdstip = uurOp(start, heen && heen.aankomstTijd, 15);
+  if (heen && heen.vertrekTijd) {
+    blokken.push({ soort: "vlucht", begin: uurOp(heen.datum || start, heen.vertrekTijd), eind: tijdstip, label: "vlucht" });
+  }
+
+  data.plekken.forEach((p, i) => {
+    const laatste = i === data.plekken.length - 1;
+    let eind;
+    if (!laatste) {
+      eind = Math.max(tijdstip + 1, uurOp(plusDagen(p.van, p.nachten), p.vertrekTijd || TL_STANDAARD_VERTREK, 9));
+    } else {
+      // Laatste plek: weg naar het vliegveld, ruim 2 uur voor de vlucht.
+      const vluchtUur = uurOp(data.reis.terug, terug && terug.vertrekTijd, 12);
+      eind = Math.max(tijdstip + 1, vluchtUur - 2.5);
+    }
+    blokken.push({ soort: "plek", plek: p, nr: i + 1, begin: tijdstip, eind });
+    if (!laatste) {
+      const duur = reisUren(p);
+      const route = routeTussen(p, data.plekken[i + 1]);
+      blokken.push({ soort: "rit", plek: p, begin: eind, eind: eind + duur, label: urenTekst(duur),
+        vervoer: (p.vervoerNaarVolgende || "auto") + (route ? ` · ${route.km} km` : "") });
+      tijdstip = eind + duur;
+    } else {
+      const vluchtUur = eind + 2.5;
+      blokken.push({ soort: "rit", plek: p, begin: eind, eind: vluchtUur, label: "vliegveld", vervoer: "inchecken" });
+      if (terug && terug.vertrekTijd) {
+        blokken.push({ soort: "vlucht", begin: vluchtUur, eind: vluchtUur + 3.5, label: `vlucht ${terug.vertrekTijd}` });
+      }
+    }
+  });
+  return blokken;
+}
+
+function tijdbalkHtml(nuPlek) {
+  if (!data.plekken.length) return `<p class="leeg">Nog geen plekken.</p>`;
+  const PX = TL_PX_PER_UUR;
+  const dagen = dagenTussen(data.reis.vertrek, data.reis.terug) + 1;
+  const breedte = dagen * 24 * PX;
+  const blokken = tijdlijnBlokken();
+
+  // Dagas met datums
+  const as = Array.from({ length: dagen }, (_, d) => {
+    const iso = plusDagen(data.reis.vertrek, d);
+    return `<div class="tl-dag" style="left:${d * 24 * PX}px;width:${24 * PX}px">${dagDatum(iso)}</div>`;
+  }).join("");
+
+  const html = blokken.map((b) => {
+    const links = b.begin * PX, w = Math.max(3, (b.eind - b.begin) * PX);
+    const tijd = (u) => `${String(Math.floor(((u % 24) + 24) % 24)).padStart(2, "0")}:${String(Math.round((u % 1) * 60) % 60).padStart(2, "0")}`;
+    if (b.soort === "plek") {
+      const p = b.plek, kleur = geldigeKleur(p.kleur), isNu = nuPlek && nuPlek.id === p.id;
+      return `
+        <div class="tl-plek ${isNu ? "nu" : ""}" style="left:${links}px;width:${w}px;background:${kleur};color:${tekstKleur(kleur)}"
+             aria-label="${b.nr}. ${esc(p.naam)}, ${p.nachten} ${p.nachten == 1 ? "nacht" : "nachten"}, van ${dagDatum(p.van)} tot ${dagDatum(plusDagen(p.van, p.nachten))}${isNu ? ", nu" : ""}">
+          ${isNu ? `<span class="tb-nu">NU</span>` : ""}
+          <span class="tb-plek__nr">${b.nr}</span>
+          <span class="tb-plek__naam">${esc(p.naam)}</span>
+          <span class="tb-plek__data">${p.nachten} ${p.nachten == 1 ? "nacht" : "nachten"}</span>
+        </div>`;
+    }
+    const klasse = b.soort === "vlucht" ? "tl-rit tl-rit--vlucht" : "tl-rit";
+    return `
+      <div class="${klasse}" style="left:${links}px;width:${w}px" aria-hidden="true"></div>
+      <div class="tl-ritlabel" style="left:${links + w / 2}px"
+           aria-label="${b.soort === "vlucht" ? "Vlucht" : "Onderweg"} ${esc(b.label)}, ${esc(b.vervoer || "")}, vertrek ${tijd(b.begin)}">
+        <strong>${esc(b.label)}</strong>${b.vervoer ? `<span>${esc(b.vervoer)}</span>` : ""}<span>${tijd(b.begin)}</span>
+      </div>`;
+  }).join("");
+
+  // Lijn op het moment van nu (alleen tijdens de reis).
+  let nu = "";
+  if (reisFase() === "tijdens") {
+    const d = new Date();
+    const uur = dagenTussen(data.reis.vertrek, vandaag()) * 24 + (CONFIG.testDatum ? 12 : d.getHours() + d.getMinutes() / 60);
+    nu = `<div class="tl-nu" style="left:${uur * PX}px"><span>nu</span></div>`;
+  }
+
+  return `<div class="tijdlijn" style="width:${breedte}px;--dag:${24 * PX}px">${as}${html}${nu}</div>`;
+}
+
+function plekTegelHtml(p, i, nuPlek) {
+  const kleur = geldigeKleur(p.kleur);
+  const tekst = tekstKleur(kleur);
+  return `
+    <article class="tegel plek-tegel ${nuPlek && nuPlek.id === p.id ? "nu" : ""}" style="background:${kleur};color:${tekst}">
+      <span class="plek-tegel__nr">${i + 1}</span>
+      <span class="plek-tegel__naam">${esc(p.naam)}</span>
+      <span>${p.nachten} ${p.nachten == 1 ? "nacht" : "nachten"}</span>
+      <span style="font-size:.85rem">${kortDatum(p.van)} – ${kortDatum(plusDagen(p.van, p.nachten))}</span>
+      ${p.verblijf ? `<span style="font-size:.8rem">${esc(p.verblijf)}</span>` : ""}
+      ${p.notitie ? `<span style="font-size:.8rem;opacity:.9">${esc(p.notitie)}</span>` : ""}
+      ${veiligeLink(p.link) ? `<a class="plek-link" href="${esc(veiligeLink(p.link))}" target="_blank" rel="noopener" style="color:${tekst}">Boeking bekijken</a>` : ""}
+      <div class="plek-tegel__acties">
+        <button class="icon-btn" type="button" data-plek-actie="bewerk" data-id="${esc(p.id)}" aria-label="${esc(p.naam)} bewerken" style="color:#161616">${icoon("i-edit")}</button>
+        <button class="icon-btn" type="button" data-plek-actie="op" data-id="${esc(p.id)}" aria-label="${esc(p.naam)} eerder in de route" style="color:#161616" ${i === 0 ? "disabled" : ""}>${icoon("i-up")}</button>
+        <button class="icon-btn" type="button" data-plek-actie="neer" data-id="${esc(p.id)}" aria-label="${esc(p.naam)} later in de route" style="color:#161616" ${i === data.plekken.length - 1 ? "disabled" : ""}>${icoon("i-down")}</button>
+      </div>
+    </article>`;
+}
+
+function tekenKaart(nuPlek) {
+  const houder = $("#kaart");
+  if (typeof L === "undefined") {
+    houder.innerHTML = `<p class="melding melding--licht" style="margin:16px">De kaart kan niet laden (geen internet?). De rest van de route staat hieronder.</p>`;
+    return;
+  }
+  // Leaflet bindt aan een element; omdat we het scherm opnieuw tekenen, verplaatsen we de kaart mee.
+  if (!kaart) {
+    // De kaart wordt gemaakt terwijl het element al in de pagina staat,
+    // anders meet Leaflet een grootte van 0 en blijft de routelijn onzichtbaar.
+    const kaartEl = document.createElement("div");
+    kaartEl.style.height = "100%";
+    houder.appendChild(kaartEl);
+    kaart = L.map(kaartEl, { scrollWheelZoom: false, tap: true }).setView([31.8, -6], 6);
+    // Kaartondergrond van OpenStreetMap. Hun tegelservers vragen om een website-adres
+    // (Referer): werkt via http(s), dus GitHub Pages of een lokale server, niet als los bestand.
+    L.tileLayer("https://tile.openstreetmap.org/{z}/{x}/{y}.png", {
+      maxZoom: 19,
+      referrerPolicy: "strict-origin-when-cross-origin",
+      attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>'
+    }).addTo(kaart)
+      // Laadt de ondergrond niet (geen internet, of een omgeving die kaartplaatjes blokkeert)? Zeg het dan.
+      .on("tileerror", () => {
+        const hint = $("#kaart-hint");
+        if (hint) hint.textContent = location.protocol === "file:" ?
+          "De kaartondergrond werkt niet als je index.html als los bestand opent. Open de app via GitHub Pages of een lokale server (zie README)." :
+          "De kaartondergrond laadt nu niet (geen internet?). Pins en route kloppen wel.";
+      });
+    kaart._eigenEl = kaartEl;
+  }
+  houder.appendChild(kaart._eigenEl);
+
+  if (kaartLaag) kaartLaag.remove();
+  kaartLaag = L.layerGroup().addTo(kaart);
+
+  const punten = data.plekken.filter((p) => Number.isFinite(+p.lat) && Number.isFinite(+p.lon)).map((p) => [+p.lat, +p.lon]);
+  // Per rit: de echte weg als die bekend is, anders een rechte stippellijn.
+  for (let i = 0; i < data.plekken.length - 1; i++) {
+    const a = data.plekken[i], b = data.plekken[i + 1];
+    if (![a.lat, a.lon, b.lat, b.lon].every((x) => Number.isFinite(+x))) continue;
+    const route = routeTussen(a, b);
+    if (route) {
+      L.polyline(route.punten, { color: "#FFFFFF", weight: 7, opacity: 0.9, interactive: false }).addTo(kaartLaag);
+      L.polyline(route.punten, { color: geldigeKleur(a.kleur), weight: 4, opacity: 0.95 })
+        .bindTooltip(`${a.naam} → ${b.naam}: ${route.km} km`, { sticky: true })
+        .addTo(kaartLaag);
+    } else {
+      L.polyline([[+a.lat, +a.lon], [+b.lat, +b.lon]], { color: "#161616", weight: 3, dashArray: "4 10", lineCap: "round", opacity: 0.8 }).addTo(kaartLaag);
+    }
+  }
+
+  const geplaatst = []; // al getekende pins, om overlap te voorkomen
+  data.plekken.forEach((p, i) => {
+    if (!Number.isFinite(+p.lat) || !Number.isFinite(+p.lon)) return;
+    const kleur = geldigeKleur(p.kleur);
+    // Ligt deze plek (bijna) op dezelfde plek als een eerdere? Schuif de pin dan opzij,
+    // zodat bv. Marrakech aan het begin (1) en eind (7) van de reis allebei zichtbaar zijn.
+    const overlap = geplaatst.filter((q) => Math.abs(q[0] - p.lat) < 0.05 && Math.abs(q[1] - p.lon) < 0.05).length;
+    geplaatst.push([+p.lat, +p.lon]);
+    const marker = L.marker([+p.lat, +p.lon], {
+      title: `${i + 1}. ${p.naam}`,
+      alt: `${i + 1}. ${p.naam}`,
+      icon: L.divIcon({
+        className: "",
+        html: `<div class="kaart-pin" style="background:${kleur};color:${tekstKleur(kleur)}"><span>${i + 1}</span></div>`,
+        iconSize: [34, 34], iconAnchor: [17 - overlap * 38, 34], popupAnchor: [overlap * 38, -32]
+      })
+    }).addTo(kaartLaag);
+    marker.bindPopup(`<strong>${i + 1}. ${esc(p.naam)}</strong><br>${p.nachten} ${p.nachten == 1 ? "nacht" : "nachten"} · ${kortDatum(p.van)} – ${kortDatum(plusDagen(p.van, p.nachten))}${p.verblijf ? `<br>${esc(p.verblijf)}` : ""}${veiligeLink(p.link) ? `<br><a href="${esc(veiligeLink(p.link))}" target="_blank" rel="noopener">Boeking bekijken</a>` : ""}`);
+
+    if (nuPlek && nuPlek.id === p.id) {
+      L.marker([+p.lat, +p.lon], {
+        interactive: false, keyboard: false,
+        icon: L.divIcon({ className: "kaart-hier-icon", html: `<span class="kaart-hier">Jij bent hier</span>`, iconSize: [92, 24], iconAnchor: [46, 66] })
+      }).addTo(kaartLaag);
+    }
+  });
+
+  // Na het tonen van het scherm de afmetingen opnieuw meten.
+  requestAnimationFrame(() => {
+    kaart.invalidateSize({ pan: false });
+    if (punten.length) kaart.fitBounds(punten, { padding: [36, 36], animate: false });
+    else kaart.setView([31.8, -7.1], 5, { animate: false });
+    // De lijn opnieuw tekenen nu de afmetingen kloppen.
+    kaartLaag.eachLayer((laag) => { if (laag.redraw) laag.redraw(); });
+  });
+}
+
+/* ===== 5c. BUDGET ===== */
+
+function tekenBudget() {
+  const el = $("#scherm-budget");
+  const besteed = totaalBesteed();
+  const budget = Number(data.reis.budget) || 0;
+  const over = budget - besteed;
+  const procent = budget ? Math.min(100, Math.round((besteed / budget) * 100)) : 0;
+  const personen = Math.max(1, Number(data.reis.reizigers) || 1);
+  $("#topbar-kicker").textContent = `Budget ${euro(budget)} · koers ${getalFormat.format(data.reis.koers)} MAD`;
+
+  const perCategorie = CATEGORIEEN_BUDGET.map((c) => ({
+    ...c, bedrag: data.uitgaven.filter((u) => u.categorie === c.id).reduce((s, u) => s + naarEuro(u), 0)
+  }));
+  const max = Math.max(1, ...perCategorie.map((c) => c.bedrag));
+
+  // Standaarddatum voor een nieuwe uitgave: vandaag, of de vertrekdatum als de reis nog moet beginnen.
+  const standaardDatum = vandaag();
+
+  const uitgaven = [...data.uitgaven].sort((a, b) => (b.datum || "").localeCompare(a.datum || ""));
+
+  el.innerHTML = `
+    <h2 class="sr-only">Budget</h2>
+    <div class="bento">
+      <article class="tegel tegel--terracotta tegel--breed">
+        <p class="tegel__label">Resterend</p>
+        <p class="tegel__groot" style="font-size:2.6rem">${euro(over)}</p>
+        <p class="tegel__sub">${euro(besteed)} uitgegeven of geboekt van ${euro(budget)} · ${procent}%</p>
+        <div class="balk" aria-hidden="true"><span style="width:${procent}%"></span></div>
+      </article>
+      <article class="tegel tegel--saffraan">
+        <p class="tegel__label">Nog te betalen</p>
+        <p class="tegel__middel">${euro(totaalOpen(), true)}</p>
+        <p class="tegel__sub">${data.uitgaven.filter((u) => !u.betaald).length} posten open</p>
+      </article>
+      <article class="tegel tegel--mint">
+        <p class="tegel__label">Per persoon</p>
+        <p class="tegel__middel">${euro(besteed / personen)}</p>
+        <p class="tegel__sub">${personen} reiziger${personen === 1 ? "" : "s"} · al betaald ${euro(besteed - totaalOpen())}</p>
+      </article>
+
+      <article class="tegel tegel--breed">
+        <h2>Uitgave toevoegen</h2>
+        <form id="form-uitgave" novalidate>
+          <div class="veld-rij">
+            <div class="veld">
+              <label for="u-bedrag">Bedrag</label>
+              <input id="u-bedrag" name="bedrag" inputmode="decimal" autocomplete="off" required placeholder="0,00">
+            </div>
+            <fieldset class="veld" style="border:0;padding:0;margin:0 0 12px">
+              <legend>Valuta</legend>
+              <div class="segment">
+                <label><input type="radio" name="valuta" value="EUR" checked><span>EUR</span></label>
+                <label><input type="radio" name="valuta" value="MAD"><span>MAD</span></label>
+              </div>
+            </fieldset>
+          </div>
+          <p class="hint" id="u-omrekening" aria-live="polite"></p>
+          <div class="veld-rij">
+            <div class="veld">
+              <label for="u-categorie">Categorie</label>
+              <select id="u-categorie" name="categorie">${CATEGORIEEN_BUDGET.map((c) => `<option value="${c.id}">${c.naam}</option>`).join("")}</select>
+            </div>
+            <div class="veld">
+              <label for="u-datum">Datum</label>
+              <input id="u-datum" name="datum" type="date" value="${standaardDatum}">
+            </div>
+          </div>
+          <div class="veld">
+            <label for="u-notitie">Notitie</label>
+            <input id="u-notitie" name="notitie" autocomplete="off" placeholder="bv. tajine in Fès">
+          </div>
+          <label class="vink-rij"><input type="checkbox" name="betaald" id="u-betaald" checked> Al betaald</label>
+          <button class="btn" type="submit">${icoon("i-plus")} Toevoegen</button>
+        </form>
+      </article>
+
+      <article class="tegel tegel--breed">
+        <h2>Per categorie</h2>
+        ${perCategorie.map((c) => `
+          <div class="cat-rij">
+            <span class="cat-rij__naam">${c.naam}</span>
+            <span class="cat-rij__bedrag">${euro(c.bedrag)}</span>
+            <div class="balk" role="img" aria-label="${c.naam}: ${euro(c.bedrag)}"><span style="width:${Math.round((c.bedrag / max) * 100)}%;background:${c.kleur}"></span></div>
+          </div>`).join("")}
+        <div class="veld" style="margin-top:16px">
+          <label for="koers">Wisselkoers (MAD per euro)</label>
+          <input id="koers" inputmode="decimal" value="${getalFormat.format(data.reis.koers)}">
+          <span class="hint">Pas aan naar de koers die je bank of het wisselkantoor geeft.</span>
+        </div>
+      </article>
+
+      <article class="tegel tegel--vol">
+        <h2>Uitgavenlijst</h2>
+        ${uitgaven.length ? `<ul class="uitgaven">${uitgaven.map((u) => {
+          const cat = CATEGORIEEN_BUDGET.find((c) => c.id === u.categorie) || CATEGORIEEN_BUDGET[5];
+          return `
+            <li class="uitgave">
+              <div>
+                <div class="uitgave__titel">${esc(u.notitie || cat.naam)}</div>
+                <div class="uitgave__meta"><span class="stip" style="display:inline-block;width:8px;height:8px;border-radius:50%;background:${cat.kleur};margin-right:4px" aria-hidden="true"></span>${cat.naam} · ${u.datum ? kortDatum(u.datum) : "geen datum"}</div>
+              </div>
+              <div class="uitgave__bedrag">${euro(naarEuro(u), true)}${u.valuta === "MAD" ? `<small>${getalFormat.format(u.bedrag)} MAD</small>` : ""}
+                <button class="chip ${u.betaald ? "chip--goed" : "chip--let"} chip-knop" type="button" data-betaald="${esc(u.id)}"
+                  aria-label="${esc(u.notitie || cat.naam)}: ${u.betaald ? "betaald" : "nog te betalen"}. Tik om te wijzigen.">${u.betaald ? "Betaald" : "Nog betalen"}</button></div>
+              <button class="icon-btn icon-btn--plat" type="button" data-verwijder-uitgave="${esc(u.id)}" aria-label="Uitgave ${esc(u.notitie || cat.naam)} verwijderen">${icoon("i-trash")}</button>
+            </li>`;
+        }).join("")}</ul>` : `<p class="leeg">Nog geen uitgaven.</p>`}
+      </article>
+    </div>`;
+
+  const form = $("#form-uitgave", el);
+  const omrekening = $("#u-omrekening", el);
+  const toonOmrekening = () => {
+    const bedrag = leesGetal(form.bedrag.value);
+    const valuta = form.valuta.value;
+    omrekening.textContent = Number.isFinite(bedrag) && bedrag > 0 ?
+      (valuta === "MAD" ? `≈ ${euro(bedrag / data.reis.koers, true)}` : `≈ ${getalFormat.format(bedrag * data.reis.koers)} MAD`) : "";
+  };
+  form.addEventListener("input", toonOmrekening);
+  form.addEventListener("submit", (e) => {
+    e.preventDefault();
+    const bedrag = leesGetal(form.bedrag.value);
+    if (!Number.isFinite(bedrag) || bedrag <= 0) {
+      toon("Vul een geldig bedrag in.");
+      form.bedrag.focus();
+      return;
+    }
+    data.uitgaven.push({
+      id: nieuwId(), bedrag: Math.round(bedrag * 100) / 100, valuta: form.valuta.value,
+      categorie: form.categorie.value, datum: form.datum.value || vandaag(), notitie: form.notitie.value.trim(),
+      betaald: form.betaald.checked
+    });
+    bewaar();
+    toon("Uitgave toegevoegd.");
+    $("#u-bedrag").focus();
+  });
+
+  $("#koers", el).addEventListener("change", (e) => {
+    const k = leesGetal(e.target.value);
+    if (!Number.isFinite(k) || k <= 0) { toon("Vul een geldige koers in."); return; }
+    data.reis.koers = k;
+    bewaar();
+    toon("Wisselkoers opgeslagen.");
+  });
+
+  el.querySelectorAll("[data-betaald]").forEach((knop) => knop.addEventListener("click", () => {
+    const u = data.uitgaven.find((x) => String(x.id) === knop.dataset.betaald);
+    if (!u) return;
+    u.betaald = !u.betaald;
+    bewaar();
+    toon(u.betaald ? "Gemarkeerd als betaald." : "Gemarkeerd als nog te betalen.");
+  }));
+  el.querySelectorAll("[data-verwijder-uitgave]").forEach((knop) => knop.addEventListener("click", async () => {
+    if (!(await vraag("Deze uitgave verwijderen?"))) return;
+    data.uitgaven = data.uitgaven.filter((u) => String(u.id) !== knop.dataset.verwijderUitgave);
+    bewaar();
+    toon("Uitgave verwijderd.");
+  }));
+}
+
+/* ===== 5d. LIJSTEN ===== */
+
+function tekenLijsten() {
+  const el = $("#scherm-lijsten");
+  const vt = voortgang(data.todos), vp = voortgang(data.paklijst);
+  $("#topbar-kicker").textContent = `To-do ${vt.procent}% · paklijst ${vp.procent}%`;
+
+  const itemHtml = (item, lijstNaam) => `
+    <li class="item ${item.klaar ? "klaar" : ""}">
+      <button class="vink" type="button" aria-pressed="${item.klaar}" data-vink="${lijstNaam}" data-id="${esc(item.id)}"
+              aria-label="${esc(item.tekst)} ${item.klaar ? "(klaar)" : ""}">
+        <span class="vink__box">${icoon("i-check")}</span>
+      </button>
+      <span class="item__tekst">${esc(item.tekst)}</span>
+      <button class="icon-btn icon-btn--plat" type="button" data-wis="${lijstNaam}" data-id="${esc(item.id)}" aria-label="${esc(item.tekst)} verwijderen">${icoon("i-trash")}</button>
+    </li>`;
+
+  el.innerHTML = `
+    <h2 class="sr-only">Lijsten</h2>
+    <div class="bento">
+      <article class="tegel tegel--saffraan">
+        <p class="tegel__label">To-do</p>
+        <p class="tegel__groot">${vt.procent}<span class="tegel__middel">%</span></p>
+        <p class="tegel__sub">${vt.klaar} van ${vt.totaal}</p>
+        <div class="balk" aria-hidden="true"><span style="width:${vt.procent}%"></span></div>
+      </article>
+      <article class="tegel tegel--mint">
+        <p class="tegel__label">Paklijst</p>
+        <p class="tegel__groot">${vp.procent}<span class="tegel__middel">%</span></p>
+        <p class="tegel__sub">${vp.klaar} van ${vp.totaal}</p>
+        <div class="balk" aria-hidden="true"><span style="width:${vp.procent}%"></span></div>
+      </article>
+
+      <article class="tegel tegel--breed">
+        <h2>To-do's</h2>
+        ${data.todos.length ? `<ul class="lijst">${data.todos.map((t) => itemHtml(t, "todos")).join("")}</ul>` : `<p class="leeg">Alles gedaan of nog niets toegevoegd.</p>`}
+        <form class="toevoeg" id="form-todo">
+          <label class="sr-only" for="todo-tekst">Nieuwe to-do</label>
+          <input id="todo-tekst" autocomplete="off" placeholder="Nieuwe to-do">
+          <button class="btn" type="submit" aria-label="To-do toevoegen">${icoon("i-plus")}</button>
+        </form>
+      </article>
+
+      <article class="tegel tegel--breed">
+        <h2>Paklijst</h2>
+        ${CATEGORIEEN_PAK.map((c) => {
+          const items = data.paklijst.filter((p) => p.categorie === c.id);
+          const v = voortgang(items);
+          return `
+            <section class="pak-cat" aria-label="${c.naam}">
+              <h3>${c.naam} <small>${v.klaar}/${v.totaal}</small></h3>
+              ${items.length ? `<ul class="lijst">${items.map((p) => itemHtml(p, "paklijst")).join("")}</ul>` : `<p class="leeg">Leeg</p>`}
+            </section>`;
+        }).join("")}
+        <form class="toevoeg toevoeg--pak" id="form-pak">
+          <label class="sr-only" for="pak-tekst">Nieuw item</label>
+          <input id="pak-tekst" autocomplete="off" placeholder="Nieuw item">
+          <label class="sr-only" for="pak-cat">Categorie</label>
+          <select id="pak-cat">${CATEGORIEEN_PAK.map((c) => `<option value="${c.id}">${c.naam}</option>`).join("")}</select>
+          <button class="btn" type="submit">${icoon("i-plus")} Toevoegen</button>
+        </form>
+      </article>
+    </div>`;
+
+  el.querySelectorAll("[data-vink]").forEach((knop) => knop.addEventListener("click", () => {
+    const item = data[knop.dataset.vink].find((x) => String(x.id) === knop.dataset.id);
+    if (!item) return;
+    item.klaar = !item.klaar;
+    bewaar();
+    // Focus terugzetten op dezelfde knop na opnieuw tekenen.
+    const zelfde = document.querySelector(`[data-vink="${knop.dataset.vink}"][data-id="${CSS.escape(knop.dataset.id)}"]`);
+    if (zelfde) zelfde.focus();
+  }));
+  el.querySelectorAll("[data-wis]").forEach((knop) => knop.addEventListener("click", () => {
+    data[knop.dataset.wis] = data[knop.dataset.wis].filter((x) => String(x.id) !== knop.dataset.id);
+    bewaar();
+    toon("Verwijderd.");
+  }));
+
+  $("#form-todo", el).addEventListener("submit", (e) => {
+    e.preventDefault();
+    const tekst = $("#todo-tekst").value.trim();
+    if (!tekst) return;
+    data.todos.push({ id: nieuwId(), tekst, klaar: false });
+    bewaar();
+    $("#todo-tekst").focus();
+  });
+  $("#form-pak", el).addEventListener("submit", (e) => {
+    e.preventDefault();
+    const tekst = $("#pak-tekst").value.trim();
+    const categorie = $("#pak-cat").value;
+    if (!tekst) return;
+    data.paklijst.push({ id: nieuwId(), tekst, categorie, klaar: false });
+    bewaar();
+    $("#pak-cat").value = categorie;
+    $("#pak-tekst").focus();
+  });
+}
+
+/* ---------------------------------------------------------------------
+   6. DIALOGEN
+   --------------------------------------------------------------------- */
+
+/**
+ * Opent het dialoogvenster.
+ * @param {string} titel
+ * @param {string} html        inhoud (velden + knoppen)
+ * @param {Function} opOpslaan  krijgt het formulier; return false = open laten
+ * @param {Function} [na]       extra koppelingen na het tekenen
+ */
+function openDialoog(titel, html, opOpslaan, na) {
+  const dlg = $("#dialoog");
+  $("#dialoog-titel").textContent = titel;
+  $("#dialoog-inhoud").innerHTML = html;
+  const form = $("#dialoog-form");
+  form.onsubmit = (e) => {
+    e.preventDefault();
+    if (opOpslaan(form) !== false) dlg.close();
+  };
+  if (na) na(form);
+  if (typeof dlg.showModal === "function") dlg.showModal(); else dlg.setAttribute("open", "");
+  const eerste = form.querySelector("#dialoog-inhoud input, #dialoog-inhoud select");
+  if (eerste) eerste.focus();
+}
+function sluitDialoog() {
+  const dlg = $("#dialoog");
+  if (dlg.open) dlg.close();
+}
+
+/* ----- Plek bewerken / toevoegen ----- */
+function bewerkPlek(plek) {
+  const nieuw = !plek;
+  const p = plek || { id: nieuwId(), naam: "", lat: "", lon: "", nachten: 1, kleur: "#2F7D4F", verblijf: "", reistijdNaarVolgende: "", vervoerNaarVolgende: "auto", gemTemp: "", link: "", notitie: "" };
+  const html = `
+    <div class="sectie">
+      <div class="veld"><label for="p-naam">Naam</label><input id="p-naam" name="naam" required value="${esc(p.naam)}"></div>
+      <div class="veld"><label for="p-verblijf">Verblijf</label><input id="p-verblijf" name="verblijf" value="${esc(p.verblijf)}" placeholder="Naam riad of hotel"></div>
+      <div class="veld"><label for="p-link">Link naar boeking</label><input id="p-link" name="link" type="url" inputmode="url" value="${esc(p.link || "")}" placeholder="https://"></div>
+      <div class="veld"><label for="p-notitie">Notitie</label><textarea id="p-notitie" name="notitie">${esc(p.notitie || "")}</textarea></div>
+      <div class="veld-rij">
+        <div class="veld"><label for="p-nachten">Nachten</label><input id="p-nachten" name="nachten" type="number" min="1" max="60" value="${esc(p.nachten)}"></div>
+        <div class="veld"><label for="p-kleur">Kleur</label><input id="p-kleur" name="kleur" type="color" value="${geldigeKleur(p.kleur)}"></div>
+      </div>
+    </div>
+    <div class="sectie">
+      <h3>Locatie</h3>
+      <div class="veld-rij">
+        <div class="veld"><label for="p-lat">Breedtegraad</label><input id="p-lat" name="lat" inputmode="decimal" value="${esc(p.lat)}"></div>
+        <div class="veld"><label for="p-lon">Lengtegraad</label><input id="p-lon" name="lon" inputmode="decimal" value="${esc(p.lon)}"></div>
+      </div>
+      <button class="btn btn--licht btn--klein" type="button" id="p-zoek">${icoon("i-pin")} Zoek coördinaten bij naam</button>
+      <div class="veld" style="margin-top:12px"><label for="p-temp">Gem. max. temperatuur in de reismaand (°C)</label><input id="p-temp" name="gemTemp" inputmode="numeric" value="${esc(p.gemTemp ?? "")}"></div>
+    </div>
+    <div class="sectie">
+      <h3>Naar de volgende plek</h3>
+      <div class="veld-rij">
+        <div class="veld"><label for="p-reistijd">Reistijd</label><input id="p-reistijd" name="reistijd" value="${esc(p.reistijdNaarVolgende)}" placeholder="± 4 u"></div>
+        <div class="veld"><label for="p-vertrek">Vertrektijd</label><input id="p-vertrek" name="vertrekTijd" type="time" value="${esc(p.vertrekTijd || "")}" placeholder="09:00"></div>
+        <div class="veld"><label for="p-uren">Duur (uren)</label><input id="p-uren" name="reisUren" inputmode="decimal" value="${p.reisUren != null && p.reisUren !== "" ? getalFormat.format(p.reisUren) : ""}" placeholder="bv. 3,5"></div>
+      </div>
+      <div class="veld-rij">
+        <div class="veld"><label for="p-vervoer">Vervoer</label><select id="p-vervoer" name="vervoer">${VERVOERMIDDELEN.map((v) => `<option ${v === (p.vervoerNaarVolgende || "auto") ? "selected" : ""}>${v}</option>`).join("")}</select></div>
+      </div>
+      <p class="hint">Reistijd is de tekst die je ziet; vertrektijd en duur bepalen de breedte in de tijdbalk (leeg = 09:00 en de uren uit de reistijd). De data worden automatisch doorgerekend.</p>
+    </div>
+    <div class="btn-rij">
+      <button class="btn" type="submit">${icoon("i-check")} Opslaan</button>
+      ${nieuw ? "" : `<button class="btn btn--gevaar" type="button" id="p-verwijder">${icoon("i-trash")} Verwijderen</button>`}
+    </div>`;
+
+  openDialoog(nieuw ? "Plek toevoegen" : `${p.naam} bewerken`, html, (f) => {
+    const naam = f.naam.value.trim();
+    const lat = leesGetal(f.lat.value), lon = leesGetal(f.lon.value);
+    if (!naam) { toon("Geef de plek een naam."); f.naam.focus(); return false; }
+    if (!Number.isFinite(lat) || !Number.isFinite(lon)) { toon("Vul coördinaten in of gebruik 'Zoek coördinaten'."); f.lat.focus(); return false; }
+    Object.assign(p, {
+      naam, lat, lon, verblijf: f.verblijf.value.trim(), nachten: parseInt(f.nachten.value, 10) || 1,
+      kleur: geldigeKleur(f.kleur.value), reistijdNaarVolgende: f.reistijd.value.trim(), vervoerNaarVolgende: f.vervoer.value,
+      gemTemp: f.gemTemp.value.trim() === "" ? "" : leesGetal(f.gemTemp.value),
+      link: f.link.value.trim(), notitie: f.notitie.value.trim(),
+      vertrekTijd: f.vertrekTijd.value, reisUren: f.reisUren.value.trim() === "" ? "" : leesGetal(f.reisUren.value)
+    });
+    if (nieuw) data.plekken.push(p);
+    bewaar();
+    haalWeerOp();
+    toon("Plek opgeslagen.");
+  }, (f) => {
+    $("#p-zoek").addEventListener("click", async () => {
+      const naam = f.naam.value.trim();
+      if (!naam) { toon("Vul eerst een naam in."); return; }
+      try {
+        const r = await fetch(`https://nominatim.openstreetmap.org/search?format=json&limit=1&countrycodes=ma&q=${encodeURIComponent(naam)}`,
+          { headers: { "Accept-Language": "nl" } });
+        const res = await r.json();
+        if (!res.length) { toon("Niet gevonden. Vul de coördinaten zelf in."); return; }
+        f.lat.value = (+res[0].lat).toFixed(4);
+        f.lon.value = (+res[0].lon).toFixed(4);
+        toon(`Gevonden: ${res[0].display_name.split(",").slice(0, 2).join(",")}`);
+      } catch (e) {
+        toon("Zoeken lukt nu niet (geen internet?).");
+      }
+    });
+    const verwijder = $("#p-verwijder");
+    if (verwijder) verwijder.addEventListener("click", async () => {
+      if (!(await vraag(`${p.naam} uit de route verwijderen?`))) return;
+      data.plekken = data.plekken.filter((x) => x.id !== p.id);
+      bewaar();
+      sluitDialoog();
+      toon("Plek verwijderd.");
+    });
+  });
+}
+
+/* ----- Programma van één dag bewerken ----- */
+function bewerkDag(datum) {
+  const html = `
+    <div class="sectie">
+      <div class="veld"><label for="d-notitie">Wat staat er op het programma?</label>
+        <textarea id="d-notitie" name="notitie" rows="5">${esc(data.dagNotities[datum] || "")}</textarea></div>
+    </div>
+    <div class="btn-rij"><button class="btn" type="submit">${icoon("i-check")} Opslaan</button></div>`;
+  openDialoog(dagDatum(datum), html, (f) => {
+    const tekst = f.notitie.value.trim();
+    if (tekst) data.dagNotities[datum] = tekst; else delete data.dagNotities[datum];
+    bewaar();
+    toon("Programma opgeslagen.");
+  });
+}
+
+/* ----- Instellingen: reis, vluchten en back-up ----- */
+function openInstellingen() {
+  const r = data.reis;
+  const vluchtVelden = data.vluchten.map((v, i) => `
+    <fieldset class="sectie" style="border:0">
+      <h3>${v.soort === "terug" ? "Terugvlucht" : v.soort === "heen" ? "Heenvlucht" : `Vlucht ${i + 1}`}</h3>
+      <div class="veld-rij">
+        <div class="veld"><label for="v${i}-nummer">Vluchtnummer</label><input id="v${i}-nummer" name="v${i}-nummer" value="${esc(v.nummer)}" placeholder="bv. HV1234" autocapitalize="characters"></div>
+        <div class="veld"><label for="v${i}-datum">Datum</label><input id="v${i}-datum" name="v${i}-datum" type="date" value="${esc(v.datum)}"></div>
+      </div>
+      <div class="veld-rij">
+        <div class="veld"><label for="v${i}-van">Van (IATA)</label><input id="v${i}-van" name="v${i}-van" maxlength="3" value="${esc(v.van)}" autocapitalize="characters"></div>
+        <div class="veld"><label for="v${i}-naar">Naar (IATA)</label><input id="v${i}-naar" name="v${i}-naar" maxlength="3" value="${esc(v.naar)}" autocapitalize="characters"></div>
+      </div>
+      <div class="veld-rij">
+        <div class="veld"><label for="v${i}-vt">Vertrektijd</label><input id="v${i}-vt" name="v${i}-vt" type="time" value="${esc(v.vertrekTijd)}"></div>
+        <div class="veld"><label for="v${i}-at">Aankomsttijd</label><input id="v${i}-at" name="v${i}-at" type="time" value="${esc(v.aankomstTijd)}"></div>
+      </div>
+    </fieldset>`).join("");
+
+  const html = `
+    <div class="sectie">
+      <h3>Reis</h3>
+      <div class="veld"><label for="s-titel">Naam van de reis</label><input id="s-titel" name="titel" value="${esc(r.titel)}"></div>
+      <div class="veld-rij">
+        <div class="veld"><label for="s-reizigers">Reizigers</label><input id="s-reizigers" name="reizigers" type="number" min="1" max="20" value="${esc(r.reizigers)}"></div>
+        <div class="veld"><label for="s-vertrek">Vertrekdatum</label><input id="s-vertrek" name="vertrek" type="date" value="${esc(r.vertrek)}"></div>
+      </div>
+      <div class="veld-rij">
+        <div class="veld"><label for="s-budget">Budget (€)</label><input id="s-budget" name="budget" inputmode="decimal" value="${esc(r.budget)}"></div>
+        <div class="veld"><label for="s-koers">Koers (MAD/€)</label><input id="s-koers" name="koers" inputmode="decimal" value="${getalFormat.format(r.koers)}"></div>
+      </div>
+      <div class="veld-rij">
+        <div class="veld"><label for="s-lh">Luchthaven terug</label><input id="s-lh" name="luchthaven" value="${esc(r.luchthavenTerug)}"></div>
+        <div class="veld"><label for="s-lhtijd">Reistijd erheen</label><input id="s-lhtijd" name="lhtijd" value="${esc(r.reistijdNaarLuchthaven)}"></div>
+      </div>
+      <p class="hint">Terugkeerdatum (berekend uit de route): ${dagDatum(r.terug)}</p>
+    </div>
+    ${vluchtVelden}
+    <div class="btn-rij" style="margin:0 0 16px">
+      <button class="btn" type="submit">${icoon("i-check")} Opslaan</button>
+    </div>
+    <div class="sectie">
+      <h3>Back-up</h3>
+      <p class="hint">Je gegevens staan alleen op dit apparaat. Maak af en toe een back-up, of zet hem over naar een ander apparaat.</p>
+      <div class="btn-rij">
+        <button class="btn btn--blauw btn--klein" type="button" id="s-export">${icoon("i-download")} Exporteer JSON</button>
+        <label class="btn btn--licht btn--klein" for="s-import" style="cursor:pointer">${icoon("i-upload")} Importeer JSON</label>
+        <input class="sr-only" type="file" id="s-import" accept="application/json,.json">
+        <button class="btn btn--licht btn--klein" type="button" id="s-kopieer">Kopieer als tekst</button>
+      </div>
+    </div>
+    <div class="sectie">
+      <h3>Uitloggen</h3>
+      <p class="hint">Wist de reisgegevens van dit apparaat. Daarna is het wachtwoord weer nodig.</p>
+      <button class="btn btn--licht btn--klein" type="button" id="s-uitloggen">Uitloggen op dit apparaat</button>
+    </div>
+    <div class="sectie">
+      <h3>Opnieuw beginnen</h3>
+      <p class="hint">Zet alles terug naar de oorspronkelijke reisgegevens. Je eigen uitgaven en lijsten gaan dan verloren.</p>
+      <button class="btn btn--gevaar btn--klein" type="button" id="s-reset">${icoon("i-trash")} Alles wissen</button>
+    </div>
+    <p class="hint">Live vluchtstatus: ${vluchtApiActief() ? "aan" : "uit (vul een sleutel in config.js in)"}${CONFIG.testDatum ? ` · testdatum ${esc(CONFIG.testDatum)}` : ""}</p>`;
+
+  openDialoog("Instellingen", html, (f) => {
+    const budget = leesGetal(f.budget.value), koers = leesGetal(f.koers.value);
+    if (!f.vertrek.value) { toon("Vul een vertrekdatum in."); return false; }
+    if (!Number.isFinite(budget) || budget < 0) { toon("Vul een geldig budget in."); return false; }
+    if (!Number.isFinite(koers) || koers <= 0) { toon("Vul een geldige koers in."); return false; }
+    Object.assign(data.reis, {
+      titel: f.titel.value.trim() || "Rondreis Marokko",
+      reizigers: Math.max(1, parseInt(f.reizigers.value, 10) || 1),
+      vertrek: f.vertrek.value, budget, koers,
+      luchthavenTerug: f.luchthaven.value.trim(), reistijdNaarLuchthaven: f.lhtijd.value.trim()
+    });
+    data.vluchten.forEach((v, i) => {
+      v.nummer = f[`v${i}-nummer`].value.trim().toUpperCase();
+      v.datum = f[`v${i}-datum`].value;
+      v.van = f[`v${i}-van`].value.trim().toUpperCase();
+      v.naar = f[`v${i}-naar`].value.trim().toUpperCase();
+      v.vertrekTijd = f[`v${i}-vt`].value;
+      v.aankomstTijd = f[`v${i}-at`].value;
+    });
+    bewaar();
+    haalVluchtenOp();
+    haalWeerOp();
+    toon("Instellingen opgeslagen.");
+  }, () => {
+    $("#s-export").addEventListener("click", exporteer);
+    $("#s-uitloggen").addEventListener("click", uitloggen);
+    $("#s-kopieer").addEventListener("click", async () => {
+      try {
+        await navigator.clipboard.writeText(JSON.stringify(data, null, 2));
+        toon("Gegevens gekopieerd. Plak ze in een notitie of mail als back-up.");
+      } catch (e) {
+        toon("Kopiëren lukt hier niet. Gebruik Exporteer JSON.");
+      }
+    });
+    $("#s-import").addEventListener("change", (e) => importeer(e.target.files[0]));
+    $("#s-reset").addEventListener("click", async () => {
+      if (!(await vraag("Weet je het zeker? Alles wordt teruggezet naar de startgegevens."))) return;
+      opslag.verwijder(OPSLAG_SLEUTEL);
+      data = normaliseer(standaardData());
+      bewaar();
+      sluitDialoog();
+      toon("Alles is teruggezet.");
+    });
+  });
+}
+
+/** Downloadt alle gegevens als JSON-bestand. */
+function exporteer() {
+  const blob = new Blob([JSON.stringify(data, null, 2)], { type: "application/json" });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = `marokko-backup-${vandaag()}.json`;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 2000);
+  toon("Back-up gedownload.");
+}
+
+/** Leest een eerder geëxporteerd JSON-bestand in. */
+function importeer(bestand) {
+  if (!bestand) return;
+  const lezer = new FileReader();
+  lezer.onload = async () => {
+    try {
+      const nieuw = JSON.parse(lezer.result);
+      if (!nieuw || !nieuw.reis || !Array.isArray(nieuw.plekken)) throw new Error("Geen geldige back-up");
+      if (!(await vraag("Huidige gegevens vervangen door deze back-up?"))) return;
+      data = normaliseer(nieuw);
+      bewaar();
+      sluitDialoog();
+      haalWeerOp();
+      haalVluchtenOp();
+      toon("Back-up teruggezet.");
+    } catch (e) {
+      toon("Dit bestand is geen geldige back-up.");
+    }
+  };
+  lezer.readAsText(bestand);
+}
+
+/* ---------------------------------------------------------------------
+   7. INLOGGEN
+   ---------------------------------------------------------------------
+   De reisgegevens staan versleuteld in gegevens.enc.json (AES-GCM,
+   sleutel via PBKDF2 uit het wachtwoord). Na het inloggen bewaart dit
+   apparaat de afgeleide sleutel, zodat je niet steeds opnieuw hoeft in
+   te loggen en de app ook offline opent. Uitloggen wist alles van dit
+   apparaat.
+   --------------------------------------------------------------------- */
+
+const KLUIS_BESTAND = CONFIG.versleuteldeGegevens || "gegevens.enc.json";
+const SLEUTEL_OPSLAG = "marokko-sleutel-v1";   // afgeleide sleutel + zout
+const START_OPSLAG = "marokko-start-v1";       // ontsleutelde startgegevens (voor offline)
+
+const naarBytes = (tekst) => Uint8Array.from(atob(tekst), (c) => c.charCodeAt(0));
+
+async function haalKluis() {
+  const antwoord = await fetch(KLUIS_BESTAND, { cache: "no-cache" });
+  if (!antwoord.ok) throw new Error(`Kan ${KLUIS_BESTAND} niet laden (${antwoord.status})`);
+  return antwoord.json();
+}
+
+async function leidSleutelAf(wachtwoord, kluis) {
+  const basis = await crypto.subtle.importKey("raw", new TextEncoder().encode(wachtwoord), "PBKDF2", false, ["deriveKey"]);
+  return crypto.subtle.deriveKey(
+    { name: "PBKDF2", salt: naarBytes(kluis.zout), iterations: kluis.iteraties, hash: "SHA-256" },
+    basis, { name: "AES-GCM", length: 256 }, true, ["decrypt"]);
+}
+
+async function ontsleutel(kluis, sleutel) {
+  const platte = await crypto.subtle.decrypt({ name: "AES-GCM", iv: naarBytes(kluis.iv) }, sleutel, naarBytes(kluis.data));
+  return JSON.parse(new TextDecoder().decode(platte));
+}
+
+/** Probeert zonder wachtwoord te openen met de bewaarde sleutel. Geeft startgegevens of null. */
+async function automatischOntgrendelen() {
+  let bewaard = null;
+  try { bewaard = JSON.parse(opslag.lees(SLEUTEL_OPSLAG)); } catch (e) { bewaard = null; }
+  if (!bewaard || !bewaard.jwk) return null;
+  let kluis;
+  try {
+    kluis = await haalKluis();
+  } catch (e) {
+    // Offline: gebruik de laatst ontsleutelde gegevens.
+    try { return JSON.parse(opslag.lees(START_OPSLAG)); } catch (e2) { return null; }
+  }
+  if (kluis.zout !== bewaard.zout) return null; // nieuw wachtwoord: opnieuw inloggen
+  try {
+    const sleutel = await crypto.subtle.importKey("jwk", bewaard.jwk, { name: "AES-GCM" }, true, ["decrypt"]);
+    const start = await ontsleutel(kluis, sleutel);
+    opslag.schrijf(START_OPSLAG, JSON.stringify(start));
+    return start;
+  } catch (e) {
+    return null;
+  }
+}
+
+/** Toont het inlogscherm en wacht tot het wachtwoord klopt. Geeft de startgegevens. */
+function inlogScherm() {
+  const scherm = $("#login");
+  scherm.hidden = false;
+  document.body.classList.add("vergrendeld");
+  const form = $("#login-form"), veld = $("#login-wachtwoord"), fout = $("#login-fout"), knop = $("#login-knop");
+  veld.focus();
+  return new Promise((klaar) => {
+    form.onsubmit = async (e) => {
+      e.preventDefault();
+      fout.textContent = "";
+      if (!veld.value) { fout.textContent = "Vul het wachtwoord in."; veld.focus(); return; }
+      knop.disabled = true;
+      knop.textContent = "Bezig…";
+      try {
+        if (!window.crypto || !crypto.subtle) throw new Error("onveilig");
+        const kluis = await haalKluis();
+        const sleutel = await leidSleutelAf(veld.value, kluis);
+        let start;
+        try {
+          start = await ontsleutel(kluis, sleutel);
+        } catch (err) {
+          fout.textContent = "Dit wachtwoord klopt niet.";
+          veld.select();
+          return;
+        }
+        opslag.schrijf(SLEUTEL_OPSLAG, JSON.stringify({ zout: kluis.zout, jwk: await crypto.subtle.exportKey("jwk", sleutel) }));
+        opslag.schrijf(START_OPSLAG, JSON.stringify(start));
+        veld.value = "";
+        scherm.hidden = true;
+        document.body.classList.remove("vergrendeld");
+        klaar(start);
+      } catch (err) {
+        fout.textContent = err.message === "onveilig" ?
+          "Inloggen werkt alleen via https of localhost (zie README)." :
+          "De gegevens konden niet worden geladen. Controleer je internetverbinding en probeer het opnieuw.";
+      } finally {
+        knop.disabled = false;
+        knop.textContent = "Inloggen";
+      }
+    };
+  });
+}
+
+/** Wist sleutel en reisgegevens van dit apparaat. */
+async function uitloggen() {
+  if (!(await vraag("Uitloggen wist de reisgegevens van dit apparaat, ook je uitgaven en afgevinkte items. Maak eerst een back-up als je die wilt bewaren. Doorgaan?"))) return;
+  [SLEUTEL_OPSLAG, START_OPSLAG, OPSLAG_SLEUTEL, CACHE_SLEUTEL].forEach((k) => opslag.verwijder(k));
+  location.reload();
+}
+
+/* ---------------------------------------------------------------------
+   7. NAVIGATIE EN OPSTARTEN
+   --------------------------------------------------------------------- */
+
+function gaNaar(scherm) {
+  actiefScherm = scherm;
+  document.querySelectorAll(".screen").forEach((s) => { s.hidden = s.id !== `scherm-${scherm}`; });
+  document.querySelectorAll(".tab").forEach((t) => {
+    if (t.dataset.scherm === scherm) t.setAttribute("aria-current", "page"); else t.removeAttribute("aria-current");
+  });
+  tekenActiefScherm();
+  window.scrollTo({ top: 0 });
+  if (location.hash !== `#${scherm}`) history.replaceState(null, "", `#${scherm}`);
+}
+
+async function start() {
+  // Service worker voor offline gebruik (alleen via https of localhost).
+  if ("serviceWorker" in navigator && (location.protocol === "https:" || location.hostname === "localhost" || location.hostname === "127.0.0.1")) {
+    navigator.serviceWorker.register("sw.js").catch((e) => console.info("Service worker niet geregistreerd:", e.message));
+  }
+
+  // Eerst inloggen; daarna pas de reisgegevens laden en tekenen.
+  const startgegevens = (await automatischOntgrendelen()) || (await inlogScherm());
+  CONFIG.startgegevens = startgegevens;
+  document.body.classList.remove("vergrendeld");
+  data = laadData();
+
+  document.querySelectorAll(".tab").forEach((t) => t.addEventListener("click", () => gaNaar(t.dataset.scherm)));
+  $("#btn-instellingen").addEventListener("click", openInstellingen);
+  $("#dialoog-sluit").addEventListener("click", sluitDialoog);
+  // Klik op de achtergrond sluit het dialoogvenster.
+  $("#dialoog").addEventListener("click", (e) => { if (e.target.id === "dialoog") sluitDialoog(); });
+
+  // Eerste keer: gegevens meteen opslaan zodat alles bewaard blijft.
+  if (!opslag.lees(OPSLAG_SLEUTEL)) bewaar({ teken: false });
+
+  const vanHash = location.hash.replace("#", "");
+  gaNaar(["overzicht", "route", "budget", "lijsten"].includes(vanHash) ? vanHash : "overzicht");
+
+  haalWeerOp();
+  haalVluchtenOp();
+
+  // Bij terugkeren naar de app (bv. na een dag) alles bijwerken.
+  document.addEventListener("visibilitychange", () => {
+    if (document.visibilityState === "visible") { tekenActiefScherm(); haalWeerOp(); haalVluchtenOp(); }
+  });
+  window.addEventListener("online", () => { haalWeerOp(); haalVluchtenOp(); });
+}
+
+start();
