@@ -236,6 +236,7 @@ function standaardData() {
     trajecten: [],
     vluchten: kopie(start.vluchten || []),
     dagNotities: kopie(start.dagNotities || {}),
+    activiteiten: (start.activiteiten || []).map((a) => ({ id: nieuwId(), status: "geboekt", ...a })),
     uitgaven: (start.uitgaven || []).map((u) => ({ id: nieuwId(), betaald: true, ...u })),
     // To-do's staan in config.js als [tekst, klaar].
     todos: (start.todos || []).map((t) => Array.isArray(t) ?
@@ -279,6 +280,15 @@ function normaliseer(d) {
   d.uitgaven.forEach((u) => { if (typeof u.betaald !== "boolean") u.betaald = true; });
   d.plekken.forEach((p) => { if (p.gemTemp == null && p.aprilGem != null) p.gemTemp = p.aprilGem; });
   d.startVersie = d.startVersie || basis.startVersie;
+  // Nieuwe velden uit nieuwere startgegevens overnemen zonder je eigen wijzigingen te overschrijven.
+  if (!Array.isArray(d.activiteiten)) d.activiteiten = basis.activiteiten;
+  d.plekken.forEach((p) => {
+    const bron = basis.plekken.find((q) => String(q.id) === String(p.id));
+    if (!bron) return;
+    for (const veld of ["bevestiging", "checkin", "reisUren", "vertrekTijd", "link", "notitie"]) {
+      if (p[veld] === undefined && bron[veld] !== undefined) p[veld] = bron[veld];
+    }
+  });
   d.versie = 1;
   herbereken(d);
   return d;
@@ -557,6 +567,7 @@ function liveVlucht(v) {
 
 const OSRM_URL = "https://router.project-osrm.org/route/v1/driving/";
 let routesBezig = false;
+const routesMislukt = new Set(); // niet steeds opnieuw proberen in dezelfde sessie
 
 function routeSleutel(a, b) {
   return `${(+a.lat).toFixed(3)},${(+a.lon).toFixed(3)}>${(+b.lat).toFixed(3)},${(+b.lon).toFixed(3)}`;
@@ -576,7 +587,7 @@ async function haalRoutesOp() {
       const a = data.plekken[i], b = data.plekken[i + 1];
       if (![a.lat, a.lon, b.lat, b.lon].every((x) => Number.isFinite(+x))) continue;
       const sleutel = routeSleutel(a, b);
-      if (cache.route[sleutel]) continue;
+      if (cache.route[sleutel] || routesMislukt.has(sleutel)) continue;
       try {
         const url = `${OSRM_URL}${+a.lon},${+a.lat};${+b.lon},${+b.lat}?overview=full&geometries=geojson`;
         const antwoord = await fetch(url);
@@ -592,6 +603,7 @@ async function haalRoutesOp() {
         cache.route[sleutel] = { punten, km: Math.round(r.distance / 1000), uren: r.duration / 3600 };
         nieuw = true;
       } catch (e) {
+        routesMislukt.add(sleutel);
         console.info("Route niet opgehaald:", e.message);
       }
     }
@@ -601,6 +613,7 @@ async function haalRoutesOp() {
   if (nieuw) {
     bewaarCache();
     if (actiefScherm === "route") tekenRoute();
+    if (actiefScherm === "overzicht") tekenOverzicht();
   }
 }
 
@@ -627,6 +640,7 @@ function tekenOverzicht() {
   el.innerHTML = `
     <h2 class="sr-only">Overzicht</h2>
     <div class="bento">
+      ${tegelKaart(fase, vandaagIso)}
       ${tegelAftellen(fase, vandaagIso)}
       ${tegelVandaag(fase, vandaagIso)}
       ${tegelVluchten()}
@@ -643,6 +657,28 @@ function tekenOverzicht() {
   if (vernieuw) vernieuw.addEventListener("click", () => { toon("Vluchtstatus wordt vernieuwd…"); haalVluchtenOp(true); });
   const vernieuwWeer = $("#btn-vernieuw-weer", el);
   if (vernieuwWeer) vernieuwWeer.addEventListener("click", () => { toon("Weer wordt vernieuwd…"); haalWeerOp(true); });
+  el.querySelectorAll("[data-plek-detail]").forEach((knop) =>
+    knop.addEventListener("click", () => openPlekDetails(knop.dataset.plekDetail)));
+
+  tekenKaart(fase === "tijdens" ? plekOpDatum(vandaagIso) : null, "kaart-overzicht", "kaart-overzicht-hint");
+  haalRoutesOp();
+}
+
+/** Grote kaarttegel bovenaan het dashboard, met daaronder de plekken als knoppen. */
+function tegelKaart() {
+  const knoppen = data.plekken.map((p, i) => {
+    const kleur = geldigeKleur(p.kleur);
+    return `<button class="plek-chip" type="button" data-plek-detail="${esc(p.id)}">
+      <span class="plek-chip__nr" style="background:${kleur};color:${tekstKleur(kleur)}">${i + 1}</span>
+      <span>${esc(p.naam)}<small>${kortDatum(p.van)} · ${p.nachten}n</small></span></button>`;
+  }).join("");
+  return `
+    <article class="tegel tegel--vol tegel--kaart" aria-label="Kaart van de reis">
+      <div class="kaart kaart--groot" id="kaart-overzicht" role="region" aria-label="Kaart; tik op een pin voor details"></div>
+      <p class="hint" id="kaart-overzicht-hint" aria-live="polite" style="margin:6px 4px 0"></p>
+      <p class="hint" style="margin:6px 4px 8px">Tik op een plek voor verblijf, bevestiging, uitjes en kosten.</p>
+      <div class="plek-chips">${knoppen}</div>
+    </article>`;
 }
 
 function tegelAftellen(fase, vandaagIso) {
@@ -857,8 +893,8 @@ function tegelVoortgang(titel, lijst, klasse, doel) {
 
 /* ===== 5b. ROUTE ===== */
 
-let kaart = null;          // Leaflet-kaart (wordt één keer gemaakt)
-let kaartLaag = null;      // laag met pins en lijn
+// Leaflet-kaarten per scherm ("overzicht" en "route"); elke kaart wordt één keer gemaakt.
+const kaarten = {};
 
 function tekenRoute() {
   const el = $("#scherm-route");
@@ -877,7 +913,7 @@ function tekenRoute() {
       <div class="tijdbalk-wrap" tabindex="0" aria-label="Tijdbalk op schaal, scroll horizontaal">
         ${tijdbalkHtml(nuPlek)}
       </div>
-      <p class="hint tl-legenda"><span><span class="tl-legenda__nacht" aria-hidden="true"></span> nacht (20:00–07:00)</span><span><span class="tl-legenda__rit" aria-hidden="true"></span> onderweg</span><span>breedte = echte duur</span></p>
+      <p class="hint tl-legenda"><span><span class="tl-legenda__nacht" aria-hidden="true"></span> nacht (20:00–07:00)</span><span><span class="tl-legenda__rit" aria-hidden="true"></span> onderweg</span><span><span class="tl-legenda__rit tl-legenda__vlucht" aria-hidden="true"></span> vlucht</span><span>breedte = echte duur</span></p>
     </div>
 
     <div class="sectie-kop"><h2>Reisdagen</h2></div>
@@ -900,6 +936,7 @@ function tekenRoute() {
 
   $("#btn-plek-nieuw", el).addEventListener("click", () => bewerkPlek(null));
   el.querySelectorAll("[data-dag]").forEach((knop) => knop.addEventListener("click", () => bewerkDag(knop.dataset.dag)));
+  el.querySelectorAll("[data-plek-detail]").forEach((knop) => knop.addEventListener("click", () => openPlekDetails(knop.dataset.plekDetail)));
   el.querySelectorAll("[data-plek-actie]").forEach((knop) => knop.addEventListener("click", () => {
     const id = knop.dataset.id;
     const index = data.plekken.findIndex((p) => String(p.id) === id);
@@ -965,9 +1002,14 @@ function tijdlijnBlokken() {
   const blokken = [];
 
   // Heenvlucht: bekende tijden, anders aankomst rond 15:00 aangenomen.
+  // Heenvlucht: bekende tijden, anders aangenomen (vertrek 11:00, aankomst 15:00).
+  const VLUCHTDUUR = 3.5;
   let tijdstip = uurOp(start, heen && heen.aankomstTijd, 15);
-  if (heen && heen.vertrekTijd) {
-    blokken.push({ soort: "vlucht", begin: uurOp(heen.datum || start, heen.vertrekTijd), eind: tijdstip, label: "vlucht" });
+  if (heen) {
+    const vertrek = heen.vertrekTijd ? uurOp(heen.datum || start, heen.vertrekTijd) : tijdstip - VLUCHTDUUR - 0.5;
+    blokken.push({ soort: "vlucht", begin: vertrek, eind: tijdstip,
+      label: `${heen.van || "?"} → ${heen.naar || "?"}`,
+      vervoer: `${heen.nummer || "vlucht"}${heen.vertrekTijd ? "" : " · tijd?"}` });
   }
 
   data.plekken.forEach((p, i) => {
@@ -990,8 +1032,11 @@ function tijdlijnBlokken() {
     } else {
       const vluchtUur = eind + 2.5;
       blokken.push({ soort: "rit", plek: p, begin: eind, eind: vluchtUur, label: "vliegveld", vervoer: "inchecken" });
-      if (terug && terug.vertrekTijd) {
-        blokken.push({ soort: "vlucht", begin: vluchtUur, eind: vluchtUur + 3.5, label: `vlucht ${terug.vertrekTijd}` });
+      if (terug) {
+        const aankomst = terug.aankomstTijd ? uurOp(data.reis.terug, terug.aankomstTijd) + 1 : vluchtUur + VLUCHTDUUR; // +1: tijdverschil
+        blokken.push({ soort: "vlucht", begin: vluchtUur, eind: Math.max(vluchtUur + 1, aankomst),
+          label: `${terug.van || "?"} → ${terug.naar || "?"}`,
+          vervoer: `${terug.nummer || "vlucht"}${terug.vertrekTijd ? "" : " · tijd?"}` });
       }
     }
   });
@@ -1058,6 +1103,7 @@ function plekTegelHtml(p, i, nuPlek) {
       ${p.notitie ? `<span style="font-size:.8rem;opacity:.9">${esc(p.notitie)}</span>` : ""}
       ${veiligeLink(p.link) ? `<a class="plek-link" href="${esc(veiligeLink(p.link))}" target="_blank" rel="noopener" style="color:${tekst}">Boeking bekijken</a>` : ""}
       <div class="plek-tegel__acties">
+        <button class="icon-btn" type="button" data-plek-detail="${esc(p.id)}" aria-label="Details van ${esc(p.naam)}" style="color:#161616">${icoon("i-list")}</button>
         <button class="icon-btn" type="button" data-plek-actie="bewerk" data-id="${esc(p.id)}" aria-label="${esc(p.naam)} bewerken" style="color:#161616">${icoon("i-edit")}</button>
         <button class="icon-btn" type="button" data-plek-actie="op" data-id="${esc(p.id)}" aria-label="${esc(p.naam)} eerder in de route" style="color:#161616" ${i === 0 ? "disabled" : ""}>${icoon("i-up")}</button>
         <button class="icon-btn" type="button" data-plek-actie="neer" data-id="${esc(p.id)}" aria-label="${esc(p.naam)} later in de route" style="color:#161616" ${i === data.plekken.length - 1 ? "disabled" : ""}>${icoon("i-down")}</button>
@@ -1065,20 +1111,26 @@ function plekTegelHtml(p, i, nuPlek) {
     </article>`;
 }
 
-function tekenKaart(nuPlek) {
-  const houder = $("#kaart");
+/**
+ * Tekent de kaart met route en pins in het element met id `houderId`.
+ * Een tik op een pin opent de details van die plek (verblijf, bevestiging, uitjes, kosten).
+ */
+function tekenKaart(nuPlek, houderId = "kaart", hintId = "kaart-hint") {
+  const houder = document.getElementById(houderId);
+  if (!houder) return;
   if (typeof L === "undefined") {
-    houder.innerHTML = `<p class="melding melding--licht" style="margin:16px">De kaart kan niet laden (geen internet?). De rest van de route staat hieronder.</p>`;
+    houder.innerHTML = `<p class="melding melding--licht" style="margin:16px">De kaart kan niet laden (geen internet?).</p>`;
     return;
   }
+  let k = kaarten[houderId];
   // Leaflet bindt aan een element; omdat we het scherm opnieuw tekenen, verplaatsen we de kaart mee.
-  if (!kaart) {
+  if (!k) {
     // De kaart wordt gemaakt terwijl het element al in de pagina staat,
     // anders meet Leaflet een grootte van 0 en blijft de routelijn onzichtbaar.
-    const kaartEl = document.createElement("div");
-    kaartEl.style.height = "100%";
-    houder.appendChild(kaartEl);
-    kaart = L.map(kaartEl, { scrollWheelZoom: false, tap: true }).setView([31.8, -6], 6);
+    const el = document.createElement("div");
+    el.style.height = "100%";
+    houder.appendChild(el);
+    const kaart = L.map(el, { scrollWheelZoom: false, tap: true }).setView([31.8, -6], 6);
     // Kaartondergrond van OpenStreetMap. Hun tegelservers vragen om een website-adres
     // (Referer): werkt via http(s), dus GitHub Pages of een lokale server, niet als los bestand.
     L.tileLayer("https://tile.openstreetmap.org/{z}/{x}/{y}.png", {
@@ -1091,17 +1143,18 @@ function tekenKaart(nuPlek) {
     }).addTo(kaart)
       // Laadt de ondergrond niet (geen internet, of een omgeving die kaartplaatjes blokkeert)? Zeg het dan.
       .on("tileerror", () => {
-        const hint = $("#kaart-hint");
+        const hint = document.getElementById(hintId);
         if (hint) hint.textContent = location.protocol === "file:" ?
           "De kaartondergrond werkt niet als je index.html als los bestand opent. Open de app via GitHub Pages of een lokale server (zie README)." :
           "De kaartondergrond laadt nu niet (geen internet?). Pins en route kloppen wel.";
       });
-    kaart._eigenEl = kaartEl;
+    k = kaarten[houderId] = { kaart, el, laag: null };
   }
-  houder.appendChild(kaart._eigenEl);
+  houder.appendChild(k.el);
+  const kaart = k.kaart;
 
-  if (kaartLaag) kaartLaag.remove();
-  kaartLaag = L.layerGroup().addTo(kaart);
+  if (k.laag) k.laag.remove();
+  const laag = k.laag = L.layerGroup().addTo(kaart);
 
   const punten = data.plekken.filter((p) => Number.isFinite(+p.lat) && Number.isFinite(+p.lon)).map((p) => [+p.lat, +p.lon]);
   // Per rit: de echte weg als die bekend is, anders een rechte stippellijn.
@@ -1110,12 +1163,12 @@ function tekenKaart(nuPlek) {
     if (![a.lat, a.lon, b.lat, b.lon].every((x) => Number.isFinite(+x))) continue;
     const route = routeTussen(a, b);
     if (route) {
-      L.polyline(route.punten, { color: "#FFFFFF", weight: 7, opacity: 0.9, interactive: false }).addTo(kaartLaag);
+      L.polyline(route.punten, { color: "#FFFFFF", weight: 7, opacity: 0.9, interactive: false }).addTo(laag);
       L.polyline(route.punten, { color: geldigeKleur(a.kleur), weight: 4, opacity: 0.95 })
         .bindTooltip(`${a.naam} → ${b.naam}: ${route.km} km`, { sticky: true })
-        .addTo(kaartLaag);
+        .addTo(laag);
     } else {
-      L.polyline([[+a.lat, +a.lon], [+b.lat, +b.lon]], { color: "#161616", weight: 3, dashArray: "4 10", lineCap: "round", opacity: 0.8 }).addTo(kaartLaag);
+      L.polyline([[+a.lat, +a.lon], [+b.lat, +b.lon]], { color: "#161616", weight: 3, dashArray: "4 10", lineCap: "round", opacity: 0.8 }).addTo(laag);
     }
   }
 
@@ -1127,22 +1180,21 @@ function tekenKaart(nuPlek) {
     // zodat bv. Marrakech aan het begin (1) en eind (7) van de reis allebei zichtbaar zijn.
     const overlap = geplaatst.filter((q) => Math.abs(q[0] - p.lat) < 0.05 && Math.abs(q[1] - p.lon) < 0.05).length;
     geplaatst.push([+p.lat, +p.lon]);
-    const marker = L.marker([+p.lat, +p.lon], {
-      title: `${i + 1}. ${p.naam}`,
+    L.marker([+p.lat, +p.lon], {
+      title: `${i + 1}. ${p.naam}: details openen`,
       alt: `${i + 1}. ${p.naam}`,
       icon: L.divIcon({
         className: "",
         html: `<div class="kaart-pin" style="background:${kleur};color:${tekstKleur(kleur)}"><span>${i + 1}</span></div>`,
-        iconSize: [34, 34], iconAnchor: [17 - overlap * 38, 34], popupAnchor: [overlap * 38, -32]
+        iconSize: [34, 34], iconAnchor: [17 - overlap * 38, 34]
       })
-    }).addTo(kaartLaag);
-    marker.bindPopup(`<strong>${i + 1}. ${esc(p.naam)}</strong><br>${p.nachten} ${p.nachten == 1 ? "nacht" : "nachten"} · ${kortDatum(p.van)} – ${kortDatum(plusDagen(p.van, p.nachten))}${p.verblijf ? `<br>${esc(p.verblijf)}` : ""}${veiligeLink(p.link) ? `<br><a href="${esc(veiligeLink(p.link))}" target="_blank" rel="noopener">Boeking bekijken</a>` : ""}`);
+    }).addTo(laag).on("click", () => openPlekDetails(p.id));
 
     if (nuPlek && nuPlek.id === p.id) {
       L.marker([+p.lat, +p.lon], {
         interactive: false, keyboard: false,
         icon: L.divIcon({ className: "kaart-hier-icon", html: `<span class="kaart-hier">Jij bent hier</span>`, iconSize: [92, 24], iconAnchor: [46, 66] })
-      }).addTo(kaartLaag);
+      }).addTo(laag);
     }
   });
 
@@ -1152,7 +1204,7 @@ function tekenKaart(nuPlek) {
     if (punten.length) kaart.fitBounds(punten, { padding: [36, 36], animate: false });
     else kaart.setView([31.8, -7.1], 5, { animate: false });
     // De lijn opnieuw tekenen nu de afmetingen kloppen.
-    kaartLaag.eachLayer((laag) => { if (laag.redraw) laag.redraw(); });
+    laag.eachLayer((l) => { if (l.redraw) l.redraw(); });
   });
 }
 
@@ -1437,7 +1489,7 @@ function openDialoog(titel, html, opOpslaan, na) {
     if (opOpslaan(form) !== false) dlg.close();
   };
   if (na) na(form);
-  if (typeof dlg.showModal === "function") dlg.showModal(); else dlg.setAttribute("open", "");
+  if (!dlg.open) { if (typeof dlg.showModal === "function") dlg.showModal(); else dlg.setAttribute("open", ""); }
   const eerste = form.querySelector("#dialoog-inhoud input, #dialoog-inhoud select");
   if (eerste) eerste.focus();
 }
@@ -1454,6 +1506,10 @@ function bewerkPlek(plek) {
     <div class="sectie">
       <div class="veld"><label for="p-naam">Naam</label><input id="p-naam" name="naam" required value="${esc(p.naam)}"></div>
       <div class="veld"><label for="p-verblijf">Verblijf</label><input id="p-verblijf" name="verblijf" value="${esc(p.verblijf)}" placeholder="Naam riad of hotel"></div>
+      <div class="veld-rij">
+        <div class="veld"><label for="p-bevestiging">Bevestigingsnummer</label><input id="p-bevestiging" name="bevestiging" value="${esc(p.bevestiging || "")}"></div>
+        <div class="veld"><label for="p-checkin">Inchecken</label><input id="p-checkin" name="checkin" value="${esc(p.checkin || "")}" placeholder="bv. vanaf 15:00"></div>
+      </div>
       <div class="veld"><label for="p-link">Link naar boeking</label><input id="p-link" name="link" type="url" inputmode="url" value="${esc(p.link || "")}" placeholder="https://"></div>
       <div class="veld"><label for="p-notitie">Notitie</label><textarea id="p-notitie" name="notitie">${esc(p.notitie || "")}</textarea></div>
       <div class="veld-rij">
@@ -1497,6 +1553,7 @@ function bewerkPlek(plek) {
       kleur: geldigeKleur(f.kleur.value), reistijdNaarVolgende: f.reistijd.value.trim(), vervoerNaarVolgende: f.vervoer.value,
       gemTemp: f.gemTemp.value.trim() === "" ? "" : leesGetal(f.gemTemp.value),
       link: f.link.value.trim(), notitie: f.notitie.value.trim(),
+      bevestiging: f.bevestiging.value.trim(), checkin: f.checkin.value.trim(),
       vertrekTijd: f.vertrekTijd.value, reisUren: f.reisUren.value.trim() === "" ? "" : leesGetal(f.reisUren.value)
     });
     if (nieuw) data.plekken.push(p);
@@ -1528,6 +1585,175 @@ function bewerkPlek(plek) {
       toon("Plek verwijderd.");
     });
   });
+}
+
+/* ----- Bijlagen (bevestigingen als foto of PDF) -----
+   Opgeslagen in IndexedDB op dit apparaat. Ze gaan niet mee in de JSON-back-up
+   en staan niet online. */
+const bijlagen = (() => {
+  let dbBelofte;
+  const open = () => dbBelofte || (dbBelofte = new Promise((ok, nee) => {
+    const r = indexedDB.open("marokko-bijlagen", 1);
+    r.onupgradeneeded = () => r.result.createObjectStore("bijlagen", { keyPath: "id" });
+    r.onsuccess = () => ok(r.result);
+    r.onerror = () => nee(r.error);
+  }));
+  const actie = async (modus, fn) => {
+    const db = await open();
+    return new Promise((ok, nee) => {
+      const t = db.transaction("bijlagen", modus);
+      const verzoek = fn(t.objectStore("bijlagen"));
+      t.oncomplete = () => ok(verzoek && verzoek.result);
+      t.onerror = () => nee(t.error);
+    });
+  };
+  return {
+    lijst: async (plekId) => ((await actie("readonly", (st) => st.getAll())) || [])
+      .filter((b) => String(b.plekId) === String(plekId)).sort((a, b) => a.datum.localeCompare(b.datum)),
+    bewaar: (b) => actie("readwrite", (st) => st.put(b)),
+    wis: (id) => actie("readwrite", (st) => st.delete(id)),
+    wisAlles: () => new Promise((ok) => {
+      const r = indexedDB.deleteDatabase("marokko-bijlagen");
+      r.onsuccess = r.onerror = r.onblocked = () => ok();
+    })
+  };
+})();
+
+let bijlageUrls = []; // tijdelijke blob-adressen, opgeruimd bij opnieuw tekenen
+
+/** Kosten die bij een plek horen: uitgaven met een datum tijdens het verblijf. */
+function uitgavenVanPlek(p) {
+  const eind = plusDagen(p.van, p.nachten);
+  return data.uitgaven.filter((u) => u.datum >= p.van && u.datum < eind);
+}
+
+/** Opent het detailvenster van een plek: verblijf, bevestiging, bijlagen, uitjes, programma en kosten. */
+async function openPlekDetails(plekId) {
+  const p = data.plekken.find((x) => String(x.id) === String(plekId));
+  if (!p) return;
+  const nr = data.plekken.indexOf(p) + 1;
+  const kleur = geldigeKleur(p.kleur);
+  const eind = plusDagen(p.van, p.nachten);
+  const uitjes = (data.activiteiten || []).filter((a) => String(a.plekId) === String(p.id))
+    .sort((a, b) => `${a.datum || "9"}${a.tijd || ""}`.localeCompare(`${b.datum || "9"}${b.tijd || ""}`));
+  const kosten = uitgavenVanPlek(p);
+  const totaal = kosten.reduce((s2, u) => s2 + naarEuro(u), 0);
+  const open = kosten.filter((u) => !u.betaald).reduce((s2, u) => s2 + naarEuro(u), 0);
+  const dagen = Array.from({ length: p.nachten + 1 }, (_, i) => plusDagen(p.van, i)).filter((d) => data.dagNotities[d]);
+  let lijstBijlagen = [];
+  try { lijstBijlagen = await bijlagen.lijst(p.id); } catch (e) { /* IndexedDB niet beschikbaar */ }
+  bijlageUrls.forEach((u) => URL.revokeObjectURL(u));
+  bijlageUrls = [];
+
+  const link = veiligeLink(p.link);
+  const html = `
+    <div class="detail-kop" style="background:${kleur};color:${tekstKleur(kleur)}">
+      <span class="detail-kop__nr">${nr}</span>
+      <div><strong>${dagDatum(p.van)} – ${dagDatum(eind)}</strong><br>${p.nachten} ${p.nachten == 1 ? "nacht" : "nachten"}</div>
+    </div>
+
+    <section class="sectie">
+      <div class="tegel-kop"><h3>Verblijf</h3>
+        <button class="icon-btn icon-btn--plat" type="button" id="d-bewerk" aria-label="Verblijf bewerken">${icoon("i-edit")}</button></div>
+      <p><strong>${esc(p.verblijf || "Nog niet ingevuld")}</strong></p>
+      ${p.bevestiging ? `<p>Bevestiging: <strong class="kopieerbaar">${esc(p.bevestiging)}</strong></p>` : ""}
+      ${p.checkin ? `<p>Inchecken: ${esc(p.checkin)}</p>` : ""}
+      ${p.notitie ? `<p class="hint">${esc(p.notitie)}</p>` : ""}
+      ${link ? `<a class="btn btn--klein" href="${esc(link)}" target="_blank" rel="noopener">Reservering openen</a>` : ""}
+    </section>
+
+    <section class="sectie">
+      <h3>Bevestigingen</h3>
+      <ul class="bijlagen">${lijstBijlagen.map((b) => {
+        const url = URL.createObjectURL(b.blob);
+        bijlageUrls.push(url);
+        const isBeeld = /^image\//.test(b.type);
+        return `<li class="bijlage">
+          ${isBeeld ? `<img src="${url}" alt="">` : `<span class="bijlage__pdf" aria-hidden="true">PDF</span>`}
+          <a href="${url}" target="_blank" rel="noopener">${esc(b.naam)}</a>
+          <button class="icon-btn icon-btn--plat" type="button" data-wis-bijlage="${esc(b.id)}" aria-label="${esc(b.naam)} verwijderen">${icoon("i-trash")}</button>
+        </li>`;
+      }).join("") || `<li class="leeg">Nog geen bevestigingen. Voeg een screenshot of PDF toe.</li>`}</ul>
+      <label class="btn btn--licht btn--klein" for="d-bijlage" style="cursor:pointer">${icoon("i-upload")} Bevestiging toevoegen</label>
+      <input class="sr-only" type="file" id="d-bijlage" accept="image/*,application/pdf" multiple>
+      <p class="hint">Alleen op dit apparaat bewaard.</p>
+    </section>
+
+    <section class="sectie">
+      <h3>Uitjes en tripjes</h3>
+      <ul class="uitjes">${uitjes.map((a) => `
+        <li class="uitje">
+          <div>
+            <div class="uitje__titel">${esc(a.titel)}</div>
+            <div class="uitgave__meta">${a.datum ? dagDatum(a.datum) : "geen datum"}${a.tijd ? ` · ${esc(a.tijd)}` : ""}
+              <span class="chip ${a.status === "geboekt" ? "chip--goed" : "chip--licht"}">${a.status === "geboekt" ? "Geboekt" : "Idee"}</span></div>
+            ${a.notitie ? `<div class="hint">${esc(a.notitie)}</div>` : ""}
+            ${veiligeLink(a.link) ? `<a href="${esc(veiligeLink(a.link))}" target="_blank" rel="noopener">Link openen</a>` : ""}
+          </div>
+          <button class="icon-btn icon-btn--plat" type="button" data-wis-uitje="${esc(a.id)}" aria-label="${esc(a.titel)} verwijderen">${icoon("i-trash")}</button>
+        </li>`).join("") || `<li class="leeg">Nog geen uitjes.</li>`}</ul>
+      <details class="toevoeg-uitje">
+        <summary>Uitje toevoegen</summary>
+        <div class="veld"><label for="a-titel">Wat</label><input id="a-titel"></div>
+        <div class="veld-rij">
+          <div class="veld"><label for="a-datum">Datum</label><input id="a-datum" type="date" value="${p.van}" min="${p.van}" max="${eind}"></div>
+          <div class="veld"><label for="a-tijd">Tijd</label><input id="a-tijd" type="time"></div>
+        </div>
+        <div class="veld"><label for="a-link">Link</label><input id="a-link" type="url" inputmode="url" placeholder="https://"></div>
+        <div class="veld"><label for="a-status">Status</label><select id="a-status"><option value="geboekt">Geboekt</option><option value="idee">Idee</option></select></div>
+        <button class="btn btn--klein" type="button" id="a-voegtoe">${icoon("i-plus")} Toevoegen</button>
+      </details>
+    </section>
+
+    ${dagen.length ? `<section class="sectie"><h3>Programma</h3>${dagen.map((d) =>
+      `<p><strong>${dagDatum(d)}</strong><br>${esc(data.dagNotities[d])}</p>`).join("")}</section>` : ""}
+
+    <section class="sectie">
+      <h3>Kosten</h3>
+      ${kosten.length ? `<ul class="uitgaven">${kosten.map((u) => `
+        <li class="uitgave" style="grid-template-columns:1fr auto">
+          <div class="uitgave__titel">${esc(u.notitie || u.categorie)}</div>
+          <div class="uitgave__bedrag">${euro(naarEuro(u), true)}<small>${u.betaald ? "betaald" : "nog te betalen"}</small></div>
+        </li>`).join("")}</ul>
+        <p><strong>${euro(totaal, true)}</strong> totaal${open ? `, waarvan <strong>${euro(open, true)}</strong> nog te betalen` : ""}</p>` :
+        `<p class="leeg">Geen kosten op deze data.</p>`}
+    </section>`;
+
+  openDialoog(`${nr}. ${p.naam}`, html, () => false, (f) => {
+    $("#d-bewerk").addEventListener("click", () => bewerkPlek(p));
+    $("#d-bijlage").addEventListener("change", async (e) => {
+      const bestanden = [...e.target.files];
+      for (const b of bestanden) {
+        if (b.size > 15 * 1024 * 1024) { toon(`${b.name} is te groot (max. 15 MB).`); continue; }
+        await bijlagen.bewaar({ id: nieuwId(), plekId: p.id, naam: b.name, type: b.type, blob: b, datum: new Date().toISOString() });
+      }
+      toon("Bevestiging bewaard.");
+      openPlekDetails(p.id);
+    });
+    f.querySelectorAll("[data-wis-bijlage]").forEach((k) => k.addEventListener("click", async () => {
+      if (!(await vraag("Deze bevestiging verwijderen?"))) return;
+      await bijlagen.wis(k.dataset.wisBijlage);
+      openPlekDetails(p.id);
+    }));
+    f.querySelectorAll("[data-wis-uitje]").forEach((k) => k.addEventListener("click", async () => {
+      if (!(await vraag("Dit uitje verwijderen?"))) return;
+      data.activiteiten = data.activiteiten.filter((a) => String(a.id) !== k.dataset.wisUitje);
+      bewaar();
+      openPlekDetails(p.id);
+    }));
+    $("#a-voegtoe").addEventListener("click", () => {
+      const titel = $("#a-titel").value.trim();
+      if (!titel) { toon("Vul in wat het uitje is."); $("#a-titel").focus(); return; }
+      data.activiteiten.push({ id: nieuwId(), plekId: p.id, titel, datum: $("#a-datum").value, tijd: $("#a-tijd").value,
+        link: $("#a-link").value.trim(), status: $("#a-status").value, notitie: "" });
+      bewaar();
+      toon("Uitje toegevoegd.");
+      openPlekDetails(p.id);
+    });
+  });
+  // Het venster opent bovenaan, niet bij het eerste invoerveld.
+  $("#dialoog").scrollTop = 0;
+  $("#dialoog-sluit").focus();
 }
 
 /* ----- Programma van één dag bewerken ----- */
@@ -1797,6 +2023,7 @@ function inlogScherm() {
 async function uitloggen() {
   if (!(await vraag("Uitloggen wist de reisgegevens van dit apparaat, ook je uitgaven en afgevinkte items. Maak eerst een back-up als je die wilt bewaren. Doorgaan?"))) return;
   [SLEUTEL_OPSLAG, START_OPSLAG, OPSLAG_SLEUTEL, CACHE_SLEUTEL].forEach((k) => opslag.verwijder(k));
+  await bijlagen.wisAlles();
   location.reload();
 }
 

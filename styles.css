@@ -372,3 +372,29 @@ body.vergrendeld { padding-bottom: 0; }
 .login__tegels { display: grid; grid-template-columns: 2fr 1fr; grid-template-rows: 28px 20px; gap: 6px; width: 96px; }
 .login__tegels span { border-radius: 8px; }
 .login__fout { color: #A33A1B; font-weight: 600; min-height: 1.4em; margin: 0 0 10px; }
+
+/* ---------- Dashboardkaart en plekdetails ---------- */
+.tegel--kaart { padding: 8px; }
+.kaart--groot { height: 52vh; min-height: 300px; max-height: 560px; border-radius: 18px; }
+.plek-chips { display: flex; gap: 8px; overflow-x: auto; padding: 2px 2px 6px; }
+.plek-chip {
+  flex: none; display: flex; align-items: center; gap: 8px; min-height: 48px; padding: 6px 12px 6px 6px;
+  border-radius: 999px; border: 1px solid var(--lijn); background: var(--bg); cursor: pointer; text-align: left; font-weight: 600; font-size: .85rem;
+}
+.plek-chip small { display: block; font-weight: 500; font-size: .72rem; color: var(--tekst-zacht); }
+.plek-chip__nr { width: 34px; height: 34px; border-radius: 50%; display: grid; place-items: center; font-family: var(--font-kop); font-weight: 700; }
+.detail-kop { display: flex; align-items: center; gap: 14px; border-radius: 18px; padding: 14px; margin-bottom: 12px; }
+.detail-kop__nr { font-family: var(--font-kop); font-weight: 700; font-size: 2.2rem; line-height: 1; }
+.bijlagen, .uitjes { list-style: none; margin: 0 0 10px; padding: 0; }
+.bijlage { display: grid; grid-template-columns: 48px 1fr 44px; gap: 10px; align-items: center; padding: 6px 0; border-top: 1px solid var(--lijn); }
+.bijlage:first-child, .uitje:first-child { border-top: 0; }
+.bijlage img, .bijlage__pdf { width: 48px; height: 48px; border-radius: 10px; object-fit: cover; background: var(--bg); display: grid; place-items: center; font-size: .7rem; font-weight: 700; }
+.bijlage a { overflow-wrap: anywhere; }
+.uitje { display: grid; grid-template-columns: 1fr 44px; gap: 8px; padding: 8px 0; border-top: 1px solid var(--lijn); }
+.uitje__titel { font-weight: 600; }
+.uitje a { font-size: .85rem; font-weight: 600; }
+.toevoeg-uitje summary { cursor: pointer; font-weight: 600; min-height: 44px; display: flex; align-items: center; }
+.toevoeg-uitje[open] summary { margin-bottom: 8px; }
+.kopieerbaar { user-select: all; -webkit-user-select: all; }
+a.btn { text-decoration: none; }
+.tl-legenda__vlucht { background: repeating-linear-gradient(135deg, var(--blauw) 0 3px, #6E80DC 3px 6px); }
