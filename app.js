@@ -725,11 +725,11 @@ function tekenOverzicht() {
   el.innerHTML = `
     <h2 class="sr-only">Overzicht</h2>
     <div class="bento">
+      ${tegelVluchten()}
       ${tegelKaart(fase, vandaagIso)}
       ${tegelTijdbalk()}
       ${tegelAftellen(fase, vandaagIso)}
       ${tegelVandaag(fase, vandaagIso)}
-      ${tegelVluchten()}
       ${tegelWeer()}
       ${tegelKalender(vandaagIso)}
       ${tegelBudgetKort()}
@@ -885,12 +885,12 @@ function tegelVluchten() {
   }).join("");
 
   return `
-    <article class="tegel tegel--blauw tegel--breed" aria-label="Vluchten">
+    <article class="tegel tegel--blauw tegel--vol tegel--vluchten" aria-label="Vluchten">
       <div class="tegel-kop">
         <p class="tegel__label">${icoon("i-plane")} Vluchten</p>
         ${vluchtApiActief() ? `<button class="icon-btn icon-btn--plat" style="color:#fff" type="button" id="btn-vernieuw-vlucht" aria-label="Vluchtstatus vernieuwen">${icoon("i-refresh")}</button>` : ""}
       </div>
-      ${rijen || `<p>Nog geen vluchten. Voeg ze toe bij Instellingen.</p>`}
+      ${rijen ? `<div class="vluchten">${rijen}</div>` : `<p>Nog geen vluchten. Voeg ze toe bij Instellingen.</p>`}
       ${"Notification" in window && Notification.permission === "default" ?
         `<button class="btn btn--licht btn--klein" type="button" id="btn-meldingen" style="margin-top:10px">Meldingen aanzetten (inchecken${vluchtApiActief() ? ", vertraging" : ""})</button>` : ""}
     </article>`;
