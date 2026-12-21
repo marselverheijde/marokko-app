@@ -284,9 +284,11 @@ function normaliseer(d) {
   basis.vluchten.forEach((bron) => {
     const v = d.vluchten.find((x) => String(x.id) === String(bron.id));
     if (!v) { d.vluchten.push(bron); return; }
-    for (const veld of ["nummer", "vertrekTijd", "aankomstTijd", "notitie"]) {
+    for (const veld of ["nummer", "vertrekTijd", "aankomstTijd"]) {
       if (!v[veld] && bron[veld]) v[veld] = bron[veld];
     }
+    // De notitie is niet in de app te bewerken, dus altijd de nieuwste uit de reisgegevens.
+    if (bron.notitie !== undefined) v.notitie = bron.notitie;
   });
   // Nieuwe velden uit nieuwere startgegevens overnemen zonder je eigen wijzigingen te overschrijven.
   if (!Array.isArray(d.activiteiten)) d.activiteiten = basis.activiteiten;
