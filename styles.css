@@ -184,53 +184,6 @@ main { max-width: 1120px; margin: 0 auto; padding: 4px 16px 0; outline: none; }
 .kaart-hier-icon { background: none; border: 0; }
 .leaflet-container { font-family: var(--font-tekst); }
 
-/* ---------- Tijdbalk ---------- */
-.tijdbalk-wrap { overflow-x: auto; padding: 6px 2px 10px; -webkit-overflow-scrolling: touch; }
-.tijdlijn {
-  position: relative; height: 168px; border-radius: var(--radius-klein);
-  /* Nachtbanden: 00:00–07:00 en 20:00–24:00 van elke dag */
-  background-image: linear-gradient(90deg, #ECE9E2 0 29.17%, transparent 29.17% 83.33%, #ECE9E2 83.33% 100%);
-  background-size: var(--dag) 100%;
-}
-.tl-dag {
-  position: absolute; top: 0; height: 100%; border-left: 1px solid var(--lijn);
-  font-size: .72rem; font-weight: 600; color: var(--tekst-zacht); padding: 4px 6px; white-space: nowrap;
-}
-.tl-plek {
-  position: absolute; top: 26px; height: 84px; border-radius: 12px; padding: 8px 8px;
-  display: flex; flex-direction: column; justify-content: space-between; overflow: hidden;
-}
-.tl-plek.nu { box-shadow: 0 0 0 3px var(--wit), 0 0 0 5px var(--tekst); }
-.tl-rit {
-  position: absolute; top: 52px; height: 32px; border-radius: 6px;
-  background: repeating-linear-gradient(135deg, #8F8A80 0 4px, #B9B4AA 4px 8px);
-}
-.tl-rit--vlucht { background: repeating-linear-gradient(135deg, var(--blauw) 0 4px, #6E80DC 4px 8px); }
-.tl-ritlabel {
-  z-index: 3; background: var(--wit); padding: 0 4px 2px; border-radius: 6px;
-  position: absolute; top: 116px; transform: translateX(-50%); text-align: center;
-  font-size: .7rem; line-height: 1.2; white-space: nowrap; display: flex; flex-direction: column; align-items: center;
-}
-.tl-ritlabel::before { content: ""; width: 1px; height: 6px; background: #8F8A80; margin: -6px 0 2px; }
-.tl-ritlabel strong { font-family: var(--font-kop); font-size: .85rem; }
-.tl-nu { position: absolute; top: 18px; bottom: 0; width: 2px; background: var(--tekst); z-index: 2; }
-.tl-nu span { position: absolute; top: -2px; left: 4px; font-size: .68rem; font-weight: 700; background: var(--tekst); color: var(--wit); padding: 1px 6px; border-radius: 99px; }
-.tl-legenda { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 14px; margin: 6px 2px 0; }
-.tl-legenda > span { display: inline-flex; align-items: center; gap: 6px; white-space: nowrap; }
-.tl-legenda__nacht, .tl-legenda__rit { display: inline-block; width: 14px; height: 10px; border-radius: 3px; background: #ECE9E2; border: 1px solid var(--lijn); }
-.tl-legenda__rit { background: repeating-linear-gradient(135deg, #8F8A80 0 3px, #B9B4AA 3px 6px); border: 0; }
-.tb-plek__nr { font-family: var(--font-kop); font-weight: 700; font-size: 1.2rem; line-height: 1; }
-.tb-plek__naam { font-weight: 600; font-size: .8rem; line-height: 1.15; overflow: hidden; text-overflow: ellipsis; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; }
-.tb-plek__data { font-size: .72rem; }
-.tb-plek.nu { box-shadow: 0 0 0 3px var(--bg), 0 0 0 6px var(--tekst); }
-.tb-nu { position: absolute; top: 6px; right: 6px; background: var(--tekst); color: var(--wit); font-size: .68rem; font-weight: 700; padding: 2px 7px; border-radius: 99px; letter-spacing: .05em; }
-.tb-reis {
-  flex: 0 0 92px; background: var(--grijs-blok); color: var(--tekst); border-radius: var(--radius-klein);
-  display: flex; flex-direction: column; align-items: center; justify-content: center; text-align: center;
-  font-size: .75rem; padding: 6px 4px; line-height: 1.2;
-}
-.tb-reis strong { font-family: var(--font-kop); font-size: .9rem; }
-
 /* ---------- Reisdagen-lijst ---------- */
 .dagen { list-style: none; margin: 0; padding: 0; }
 .dag { display: grid; grid-template-columns: 58px 1fr; gap: 12px; padding: 10px 0; border-top: 1px solid var(--lijn); align-items: center; }
@@ -397,6 +350,37 @@ body.vergrendeld { padding-bottom: 0; }
 .toevoeg-uitje[open] summary { margin-bottom: 8px; }
 .kopieerbaar { user-select: all; -webkit-user-select: all; }
 a.btn { text-decoration: none; }
-.tl-legenda__vlucht { background: repeating-linear-gradient(135deg, var(--blauw) 0 3px, #6E80DC 3px 6px); }
 .vlucht__link { color: var(--wit); font-weight: 600; font-size: .85rem; text-decoration: underline; min-height: 32px; display: inline-flex; align-items: center; }
 .vlucht__notitie { font-size: .78rem; opacity: .9; }
+/* ===== Tijdbalk: één regel per dag (06–24 u), blokken op echte lengte ===== */
+.tijdbalk { display: grid; grid-template-columns: 1fr; gap: 10px; margin-top: 6px; }
+.tb-kolom { display: flex; flex-direction: column; gap: 12px; min-width: 0; }
+.tb-uren { display: flex; justify-content: space-between; font-size: .68rem; color: var(--tekst-zacht); margin: 0 0 -6px 54px; }
+.tb-uren--2 { display: none; }
+.tb-rij { display: grid; grid-template-columns: 46px 1fr; gap: 8px; align-items: center; }
+.tb-datum { font-family: var(--font-kop); font-weight: 600; font-size: .85rem; line-height: 1.1; }
+.tb-datum small { display: block; font: 500 .68rem var(--font-tekst); text-transform: uppercase; letter-spacing: .03em; opacity: .75; }
+.tb-rij.vandaag .tb-datum { color: var(--blauw); }
+.tb-spoor { position: relative; height: 46px; border-radius: 12px; background: var(--bg); }
+.tb-rij.vandaag .tb-spoor { box-shadow: 0 0 0 2px var(--blauw); }
+.tb-blok { position: absolute; top: 4px; bottom: 4px; border-radius: 9px; border: 2px solid var(--wit, #fff); padding: 2px 6px; display: flex; flex-direction: column; justify-content: center; overflow: hidden; white-space: nowrap; font-size: .66rem; line-height: 1.15; }
+.tb-blok b { font-family: var(--font-kop); font-weight: 600; font-size: .74rem; overflow: hidden; text-overflow: ellipsis; }
+.tb-blok--rit { background: #D9D6CF; color: #161616; }
+.tb-blok--vlucht { background: var(--blauw); color: #fff; }
+.tb-uitje { position: absolute; bottom: -8px; z-index: 3; display: inline-flex; align-items: center; gap: 3px; max-width: 38%; height: 16px; padding: 0 6px; border-radius: 8px; background: var(--wit, #fff); color: #9A3D1E; border: 1.5px solid #9A3D1E; font-size: .64rem; line-height: 1; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.tb-uitje svg { width: 10px; height: 10px; flex: none; }
+.tb-uitje b { font-weight: 700; }
+.tb-uitje--idee { border-style: dashed; }
+.tb-nu { position: absolute; top: -4px; bottom: -4px; border-left: 2px solid var(--blauw); z-index: 4; }
+.tb-nu span { position: absolute; top: -12px; left: -12px; font-size: .62rem; font-weight: 700; background: var(--blauw); color: #fff; border-radius: 99px; padding: 0 5px; }
+.tb-legenda { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 14px; margin: 14px 2px 0; }
+.tb-legenda > span { display: inline-flex; align-items: center; gap: 6px; white-space: nowrap; }
+.tb-legenda__blok { display: inline-block; width: 18px; height: 10px; border-radius: 3px; position: static; border: 0; padding: 0; }
+.tb-legenda__uit { color: #9A3D1E; }
+.tb-legenda__uit svg { width: 12px; height: 12px; }
+@media (min-width: 900px) {
+  .tijdbalk { grid-template-columns: 1fr 1fr; gap: 10px 28px; }
+  .tb-uren--2 { display: flex; }
+  .tb-uitje { max-width: 46%; }
+}
+.tb-blok--nu { box-shadow: 0 0 0 2px var(--blauw); }

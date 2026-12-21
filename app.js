@@ -726,6 +726,7 @@ function tekenOverzicht() {
     <h2 class="sr-only">Overzicht</h2>
     <div class="bento">
       ${tegelKaart(fase, vandaagIso)}
+      ${tegelTijdbalk()}
       ${tegelAftellen(fase, vandaagIso)}
       ${tegelVandaag(fase, vandaagIso)}
       ${tegelVluchten()}
@@ -1024,13 +1025,7 @@ function tekenRoute() {
     <p class="hint" id="kaart-hint" aria-live="polite" style="margin:8px 4px 0"></p>
     ${nuPlek ? "" : `<p class="hint" style="margin:8px 4px 0">Tijdens de reis toont de kaart "Jij bent hier".</p>`}
 
-    <div class="sectie-kop"><h2>Tijdbalk</h2></div>
-    <div class="tegel" style="padding:12px">
-      <div class="tijdbalk-wrap" tabindex="0" aria-label="Tijdbalk op schaal, scroll horizontaal">
-        ${tijdbalkHtml(nuPlek)}
-      </div>
-      <p class="hint tl-legenda"><span><span class="tl-legenda__nacht" aria-hidden="true"></span> nacht (20:00–07:00)</span><span><span class="tl-legenda__rit" aria-hidden="true"></span> onderweg</span><span><span class="tl-legenda__rit tl-legenda__vlucht" aria-hidden="true"></span> vlucht</span><span>breedte = echte duur</span></p>
-    </div>
+    <div class="bento" style="margin-top:16px">${tegelTijdbalk()}</div>
 
     <div class="sectie-kop"><h2>Reisdagen</h2></div>
     <div class="tegel"><ol class="dagen">${reisdagen().map((d) => `
@@ -1062,9 +1057,6 @@ function tekenRoute() {
     if (actie === "neer" && index < data.plekken.length - 1) { [data.plekken[index + 1], data.plekken[index]] = [data.plekken[index], data.plekken[index + 1]]; bewaar(); }
   }));
 
-  // Scroll de tijdbalk naar het moment van nu.
-  const nuLijn = $(".tl-nu", el);
-  if (nuLijn) nuLijn.closest(".tijdbalk-wrap").scrollLeft = nuLijn.offsetLeft - 80;
 
   tekenKaart(nuPlek);
   haalRoutesOp();
@@ -1075,7 +1067,6 @@ function tekenRoute() {
    vertrek, een rit duurt zo lang als de reistijd. Zo zie je in één
    oogopslag hoe lang je ergens bent en hoe lang je onderweg bent. */
 
-const TL_PX_PER_UUR = 7;            // breedte van één uur in pixels (1 dag = 168 px)
 const TL_STANDAARD_VERTREK = "09:00";
 
 /** "13:00" → 13, "08:45" → 8,75 */
@@ -1159,51 +1150,80 @@ function tijdlijnBlokken() {
   return blokken;
 }
 
-function tijdbalkHtml(nuPlek) {
+/* Tijdbalk als agenda: één regel per dag (06:00–24:00), elk stuk een blok op echte lengte. */
+const TB_VAN = 6, TB_TOT = 24;
+
+/** Uren sinds dag 1, 00:00 voor een moment (Date). */
+function urenSindsStart(moment) {
+  const start = naarDatum(data.reis.vertrek);
+  start.setHours(0, 0, 0, 0);
+  return (moment.getTime() - start.getTime()) / 3600000;
+}
+
+/** Korte tijd "09:00" uit uren sinds dag 1. */
+function tijdUitUren(uren) {
+  const h = ((uren % 24) + 24) % 24;
+  let uu = Math.floor(h), mm = Math.round((h - uu) * 60);
+  if (mm === 60) { uu += 1; mm = 0; }
+  return `${String(uu % 24).padStart(2, "0")}:${String(mm).padStart(2, "0")}`;
+}
+
+function tijdbalkHtml() {
   if (!data.plekken.length) return `<p class="leeg">Nog geen plekken.</p>`;
-  const PX = TL_PX_PER_UUR;
-  const dagen = dagenTussen(data.reis.vertrek, data.reis.terug) + 1;
-  const breedte = dagen * 24 * PX;
   const blokken = tijdlijnBlokken();
+  const aantalDagen = dagenTussen(data.reis.vertrek, data.reis.terug) + 1;
+  const nu = urenSindsStart(nuMoment());
+  const procent = (t, d) => (Math.min(Math.max(t - d * 24, TB_VAN), TB_TOT) - TB_VAN) / (TB_TOT - TB_VAN) * 100;
+  const uitjes = (data.activiteiten || []).filter((a) => a.datum && a.datum >= data.reis.vertrek && a.datum <= data.reis.terug);
 
-  // Dagas met datums
-  const as = Array.from({ length: dagen }, (_, d) => {
+  const rij = (d) => {
     const iso = plusDagen(data.reis.vertrek, d);
-    return `<div class="tl-dag" style="left:${d * 24 * PX}px;width:${24 * PX}px">${dagDatum(iso)}</div>`;
-  }).join("");
+    const begin = d * 24 + TB_VAN, eind = d * 24 + TB_TOT;
+    let html = "";
+    blokken.filter((b) => b.eind > begin && b.begin < eind).forEach((b) => {
+      const l = procent(b.begin, d), w = procent(b.eind, d) - l;
+      if (w < 0.6) return;
+      const pos = `left:${l.toFixed(2)}%;width:${w.toFixed(2)}%`;
+      if (b.soort === "plek") {
+        const kleur = geldigeKleur(b.plek.kleur);
+        const begintHier = b.begin >= begin;
+        html += `<div class="tb-blok ${b.begin <= nu && nu < b.eind && nu >= begin && nu < eind ? "tb-blok--nu" : ""}" style="${pos};background:${kleur};color:${tekstKleur(kleur)}" title="${esc(b.plek.naam)}">
+          ${w > 13 ? `<b>${esc(b.plek.naam)}</b>${begintHier && w > 28 ? `<span>vanaf ${tijdUitUren(b.begin)}</span>` : ""}` : ""}</div>`;
+      } else {
+        const vlucht = b.soort === "vlucht";
+        const titel = vlucht ? (b.vervoer || "").split(" · ")[0] : b.label;
+        const tijd = tijdUitUren(b.begin);
+        html += `<div class="tb-blok tb-blok--${vlucht ? "vlucht" : "rit"}" style="${pos}" title="${esc(`${b.label} · ${b.vervoer} · ${tijdUitUren(b.begin)}–${tijdUitUren(b.eind)}`)}">
+          ${w > 9 ? `<b>${esc(titel)}</b><span>${tijd}</span>` : ""}</div>`;
+      }
+    });
+    uitjes.filter((a) => a.datum === iso).forEach((a) => {
+      const t = d * 24 + tijdNaarUren(a.tijd, 10);
+      const l = Math.min(procent(t, d), 62);
+      html += `<span class="tb-uitje ${a.status === "idee" ? "tb-uitje--idee" : ""}" style="left:${l.toFixed(2)}%" title="${esc(a.titel)}">${icoon("i-star")}<b>${a.tijd ? esc(a.tijd) : "tijd?"}</b> ${esc(a.titel)}</span>`;
+    });
+    if (nu >= begin && nu < eind) html += `<div class="tb-nu" style="left:${procent(nu, d).toFixed(2)}%"><span>nu</span></div>`;
+    const datum = naarDatum(iso);
+    return `<div class="tb-rij ${iso === vandaag() ? "vandaag" : ""}">
+      <div class="tb-datum"><small>${DAGEN_KORT[datum.getDay()]}</small>${kortDatum(iso)}</div>
+      <div class="tb-spoor">${html}</div></div>`;
+  };
 
-  const html = blokken.map((b) => {
-    const links = b.begin * PX, w = Math.max(3, (b.eind - b.begin) * PX);
-    const tijd = (u) => `${String(Math.floor(((u % 24) + 24) % 24)).padStart(2, "0")}:${String(Math.round((u % 1) * 60) % 60).padStart(2, "0")}`;
-    if (b.soort === "plek") {
-      const p = b.plek, kleur = geldigeKleur(p.kleur), isNu = nuPlek && nuPlek.id === p.id;
-      return `
-        <div class="tl-plek ${isNu ? "nu" : ""}" style="left:${links}px;width:${w}px;background:${kleur};color:${tekstKleur(kleur)}"
-             aria-label="${b.nr}. ${esc(p.naam)}, ${p.nachten} ${p.nachten == 1 ? "nacht" : "nachten"}, van ${dagDatum(p.van)} tot ${dagDatum(plusDagen(p.van, p.nachten))}${isNu ? ", nu" : ""}">
-          ${isNu ? `<span class="tb-nu">NU</span>` : ""}
-          <span class="tb-plek__nr">${b.nr}</span>
-          <span class="tb-plek__naam">${esc(p.naam)}</span>
-          <span class="tb-plek__data">${p.nachten} ${p.nachten == 1 ? "nacht" : "nachten"}</span>
-        </div>`;
-    }
-    const klasse = b.soort === "vlucht" ? "tl-rit tl-rit--vlucht" : "tl-rit";
-    return `
-      <div class="${klasse}" style="left:${links}px;width:${w}px" aria-hidden="true"></div>
-      <div class="tl-ritlabel" style="left:${links + w / 2}px"
-           aria-label="${b.soort === "vlucht" ? "Vlucht" : "Onderweg"} ${esc(b.label)}, ${esc(b.vervoer || "")}, vertrek ${tijd(b.begin)}">
-        <strong>${esc(b.label)}</strong>${b.vervoer ? `<span>${esc(b.vervoer)}</span>` : ""}<span>${tijd(b.begin)}</span>
-      </div>`;
-  }).join("");
+  const uren = (extra = "") => `<div class="tb-uren ${extra}" aria-hidden="true"><span>06</span><span>09</span><span>12</span><span>15</span><span>18</span><span>21</span><span>24</span></div>`;
+  const helft = Math.ceil(aantalDagen / 2);
+  const kolommen = [[], []];
+  for (let d = 0; d < aantalDagen; d++) kolommen[d < helft ? 0 : 1].push(rij(d));
+  return `<div class="tijdbalk">${kolommen.map((k, i) => `<div class="tb-kolom">${uren(i ? "tb-uren--2" : "")}${k.join("")}</div>`).join("")}</div>
+    <p class="hint tb-legenda"><span><span class="tb-legenda__blok" style="background:#F4C430"></span> verblijf</span><span><span class="tb-legenda__blok tb-blok--rit"></span> rijden</span><span><span class="tb-legenda__blok tb-blok--vlucht"></span> vliegen</span><span class="tb-legenda__uit">${icoon("i-star")} uitje</span><span>lengte = echte tijd</span></p>`;
+}
 
-  // Lijn op het moment van nu (alleen tijdens de reis).
-  let nu = "";
-  if (reisFase() === "tijdens") {
-    const d = new Date();
-    const uur = dagenTussen(data.reis.vertrek, vandaag()) * 24 + (CONFIG.testDatum ? 12 : d.getHours() + d.getMinutes() / 60);
-    nu = `<div class="tl-nu" style="left:${uur * PX}px"><span>nu</span></div>`;
-  }
-
-  return `<div class="tijdlijn" style="width:${breedte}px;--dag:${24 * PX}px">${as}${html}${nu}</div>`;
+/** Tijdbalk als tegel (dashboard en Route-scherm). */
+function tegelTijdbalk() {
+  return `
+    <article class="tegel tegel--wit tegel--vol tegel--tijdbalk" aria-label="Tijdbalk per dag, van 06:00 tot 24:00">
+      <p class="tegel__label">${icoon("i-grid")} Tijdbalk</p>
+      ${tijdbalkHtml()}
+    </article>`;
 }
 
 function plekTegelHtml(p, i, nuPlek) {
