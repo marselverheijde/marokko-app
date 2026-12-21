@@ -10,7 +10,7 @@
    Verhoog VERSIE als je bestanden wijzigt, dan wordt de oude cache gewist.
    ===================================================================== */
 
-const VERSIE = "marokko-v9";
+const VERSIE = "marokko-v10";
 const APP_CACHE = `${VERSIE}-app`;
 const TEGEL_CACHE = `${VERSIE}-tegels`;
 const MAX_TEGELS = 400;
@@ -70,7 +70,8 @@ self.addEventListener("fetch", (event) => {
         if (bewaard) return bewaard;
         try {
           const antwoord = await fetch(req);
-          if (antwoord.ok || antwoord.type === "opaque") { cache.put(req, antwoord.clone()); snoeiTegels(); }
+          // Alleen geslaagde tegels bewaren (geen foutmeldingen of geblokkeerde tegels).
+          if (antwoord.ok) { cache.put(req, antwoord.clone()); snoeiTegels(); }
           return antwoord;
         } catch (e) {
           return new Response("", { status: 504 });

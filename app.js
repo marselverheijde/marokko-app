@@ -1083,6 +1083,9 @@ function tekenKaart(nuPlek) {
     // (Referer): werkt via http(s), dus GitHub Pages of een lokale server, niet als los bestand.
     L.tileLayer("https://tile.openstreetmap.org/{z}/{x}/{y}.png", {
       maxZoom: 19,
+      // crossOrigin: tegels als gewone (CORS-)verzoeken, zodat de app kan zien of een tegel
+      // echt gelukt is en alleen goede tegels voor offline bewaart.
+      crossOrigin: true,
       referrerPolicy: "strict-origin-when-cross-origin",
       attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>'
     }).addTo(kaart)
