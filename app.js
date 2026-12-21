@@ -280,6 +280,14 @@ function normaliseer(d) {
   d.uitgaven.forEach((u) => { if (typeof u.betaald !== "boolean") u.betaald = true; });
   d.plekken.forEach((p) => { if (p.gemTemp == null && p.aprilGem != null) p.gemTemp = p.aprilGem; });
   d.startVersie = d.startVersie || basis.startVersie;
+  // Vluchtgegevens uit de startgegevens aanvullen waar het toestel ze nog niet heeft.
+  basis.vluchten.forEach((bron) => {
+    const v = d.vluchten.find((x) => String(x.id) === String(bron.id));
+    if (!v) { d.vluchten.push(bron); return; }
+    for (const veld of ["nummer", "vertrekTijd", "aankomstTijd", "notitie"]) {
+      if (!v[veld] && bron[veld]) v[veld] = bron[veld];
+    }
+  });
   // Nieuwe velden uit nieuwere startgegevens overnemen zonder je eigen wijzigingen te overschrijven.
   if (!Array.isArray(d.activiteiten)) d.activiteiten = basis.activiteiten;
   d.plekken.forEach((p) => {
@@ -524,7 +532,10 @@ async function haalVluchtenOp(forceer = false) {
       const vlucht = (Array.isArray(lijst) ? lijst : [])
         .find((f) => f.departure && f.departure.airport && f.departure.airport.iata === v.van) || (lijst && lijst[0]);
       if (!vlucht) { vluchtMelding[v.id] = "Vlucht niet gevonden voor deze datum."; continue; }
+      const vorige = bewaard ? samenvattingVlucht(bewaard.vlucht) : null;
       cache.vlucht[sleutel] = { tijd: Date.now(), vlucht };
+      const nu = samenvattingVlucht(vlucht);
+      if (vorige && nu.tekst !== vorige.tekst) meldVlucht(v, nu, vorige);
     } catch (e) {
       console.warn("Vluchtstatus niet opgehaald", e);
       vluchtMelding[v.id] = "Vluchtstatus is nu niet bereikbaar. Geplande tijden worden getoond.";
@@ -532,6 +543,35 @@ async function haalVluchtenOp(forceer = false) {
   }
   bewaarCache();
   if (actiefScherm === "overzicht") tekenOverzicht();
+}
+
+/** Korte samenvatting om veranderingen te herkennen (status, vertraging per kwartier, gate). */
+function samenvattingVlucht(f) {
+  const dep = f.departure || {};
+  const gepland = dep.scheduledTime && dep.scheduledTime.utc;
+  const verwacht = (dep.revisedTime || dep.runwayTime || {}).utc;
+  let vertraging = 0;
+  if (gepland && verwacht) vertraging = Math.round((new Date(verwacht.replace(" ", "T")) - new Date(gepland.replace(" ", "T"))) / 60000);
+  const kwartier = Math.max(0, Math.floor(vertraging / 15) * 15);
+  const status = STATUS_NL[f.status] || f.status || "Onbekend";
+  return { status, vertraging, gate: dep.gate || "", tekst: `${f.status}|${kwartier}|${dep.gate || ""}` };
+}
+
+/** Meldt een verandering: als melding op het toestel (indien toegestaan) en onderin het scherm. */
+function meldVlucht(v, nu, vorige) {
+  const delen = [];
+  if (nu.status !== vorige.status) delen.push(`status: ${nu.status}`);
+  if (Math.abs(nu.vertraging - vorige.vertraging) >= 15) delen.push(nu.vertraging >= 15 ? `vertraging ${nu.vertraging} min` : "weer op tijd");
+  if (nu.gate && nu.gate !== vorige.gate) delen.push(`gate ${nu.gate}`);
+  if (!delen.length) return;
+  const titel = `Vlucht ${v.nummer} (${v.van} → ${v.naar})`;
+  const tekst = delen.join(", ");
+  toon(`${titel}: ${tekst}`);
+  if ("Notification" in window && Notification.permission === "granted" && navigator.serviceWorker) {
+    navigator.serviceWorker.ready
+      .then((reg) => reg.showNotification(titel, { body: tekst, tag: `vlucht-${v.id}`, icon: "icons/icon-192.png" }))
+      .catch(() => { try { new Notification(titel, { body: tekst }); } catch (e) { /* niet ondersteund */ } });
+  }
 }
 
 /** "2027-04-10 08:35+02:00" → "08:35" */
@@ -655,6 +695,16 @@ function tekenOverzicht() {
     knop.addEventListener("click", () => gaNaar(knop.dataset.gaNaar)));
   const vernieuw = $("#btn-vernieuw-vlucht", el);
   if (vernieuw) vernieuw.addEventListener("click", () => { toon("Vluchtstatus wordt vernieuwd…"); haalVluchtenOp(true); });
+  const meldingen = $("#btn-meldingen", el);
+  if (meldingen) meldingen.addEventListener("click", async () => {
+    try {
+      const keuze = await Notification.requestPermission();
+      toon(keuze === "granted" ? "Meldingen staan aan." : "Meldingen zijn niet toegestaan.");
+    } catch (e) {
+      toon("Meldingen werken hier niet. Zet de app eerst op je beginscherm.");
+    }
+    tekenOverzicht();
+  });
   const vernieuwWeer = $("#btn-vernieuw-weer", el);
   if (vernieuwWeer) vernieuwWeer.addEventListener("click", () => { toon("Weer wordt vernieuwd…"); haalWeerOp(true); });
   el.querySelectorAll("[data-plek-detail]").forEach((knop) =>
@@ -766,6 +816,10 @@ function tegelVluchten() {
           <div class="vlucht__tijd">${esc(aankomst)}</div>
         </div>
         <div class="vlucht__status">${status}</div>
+        <div class="vlucht__status">
+          ${v.nummer ? `<a class="vlucht__link" href="https://www.flightradar24.com/data/flights/${encodeURIComponent(v.nummer.toLowerCase())}" target="_blank" rel="noopener">Live volgen</a>` : ""}
+          ${v.notitie ? `<span class="vlucht__notitie">${esc(v.notitie)}</span>` : ""}
+        </div>
       </div>`;
   }).join("");
 
@@ -776,6 +830,8 @@ function tegelVluchten() {
         ${vluchtApiActief() ? `<button class="icon-btn icon-btn--plat" style="color:#fff" type="button" id="btn-vernieuw-vlucht" aria-label="Vluchtstatus vernieuwen">${icoon("i-refresh")}</button>` : ""}
       </div>
       ${rijen || `<p>Nog geen vluchten. Voeg ze toe bij Instellingen.</p>`}
+      ${vluchtApiActief() && "Notification" in window && Notification.permission === "default" ?
+        `<button class="btn btn--licht btn--klein" type="button" id="btn-meldingen" style="margin-top:10px">Meldingen bij vertraging aanzetten</button>` : ""}
     </article>`;
 }
 

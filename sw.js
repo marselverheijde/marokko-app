@@ -10,7 +10,7 @@
    Verhoog VERSIE als je bestanden wijzigt, dan wordt de oude cache gewist.
    ===================================================================== */
 
-const VERSIE = "marokko-v11";
+const VERSIE = "marokko-v12";
 const APP_CACHE = `${VERSIE}-app`;
 const TEGEL_CACHE = `${VERSIE}-tegels`;
 const MAX_TEGELS = 400;
@@ -37,6 +37,13 @@ self.addEventListener("install", (event) => {
       .then((cache) => Promise.allSettled(APP_BESTANDEN.map((url) => cache.add(new Request(url, { cache: "reload" })))))
       .then(() => self.skipWaiting())
   );
+});
+
+// Tik op een melding: open (of focus) de app.
+self.addEventListener("notificationclick", (event) => {
+  event.notification.close();
+  event.waitUntil(self.clients.matchAll({ type: "window" }).then((lijst) =>
+    lijst.length ? lijst[0].focus() : self.clients.openWindow("./index.html#overzicht")));
 });
 
 self.addEventListener("activate", (event) => {

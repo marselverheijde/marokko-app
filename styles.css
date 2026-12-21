@@ -398,3 +398,5 @@ body.vergrendeld { padding-bottom: 0; }
 .kopieerbaar { user-select: all; -webkit-user-select: all; }
 a.btn { text-decoration: none; }
 .tl-legenda__vlucht { background: repeating-linear-gradient(135deg, var(--blauw) 0 3px, #6E80DC 3px 6px); }
+.vlucht__link { color: var(--wit); font-weight: 600; font-size: .85rem; text-decoration: underline; min-height: 32px; display: inline-flex; align-items: center; }
+.vlucht__notitie { font-size: .78rem; opacity: .9; }
