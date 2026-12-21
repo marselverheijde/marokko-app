@@ -511,7 +511,7 @@ async function haalVluchtenOp(forceer = false) {
   for (const v of data.vluchten) {
     vluchtMelding[v.id] = "";
     if (!v.nummer) { vluchtMelding[v.id] = "Vluchtnummer nog invullen bij Instellingen."; continue; }
-    if (!vluchtApiActief()) { vluchtMelding[v.id] = "Live status staat uit (geen API-sleutel in config.js)."; continue; }
+    if (!vluchtApiActief()) continue; // zonder sleutel: alleen geplande tijden en de "Live volgen"-link
     const dagenTot = dagenTussen(vandaagIso, v.datum);
     if (dagenTot > (api.dagenVooraf ?? 2)) {
       vluchtMelding[v.id] = `Live status vanaf ${kortDatum(plusDagen(v.datum, -(api.dagenVooraf ?? 2)))}.`;
@@ -545,6 +545,49 @@ async function haalVluchtenOp(forceer = false) {
   }
   bewaarCache();
   if (actiefScherm === "overzicht") tekenOverzicht();
+}
+
+/* ----- Online inchecken -----
+   Transavia: online inchecken kan vanaf 30 uur voor vertrek (bron: transavia.com,
+   "Inchecken", dec 2026). Tijden zijn lokale vertrektijden; Marokko en Nederland
+   hebben in maart dezelfde tijd aangenomen. */
+const INCHECKEN_UREN_VOORAF = 30;
+const INCHECKEN_URL = "https://www.transavia.com/nl-NL/mijn-transavia/inchecken/inloggen";
+
+/** Moment waarop inchecken opent (Date), of null als de vertrektijd onbekend is. */
+function incheckenOpent(v) {
+  if (!v.datum || !v.vertrekTijd) return null;
+  const [u, m] = v.vertrekTijd.split(":").map(Number);
+  const d = naarDatum(v.datum);
+  d.setHours(u, m, 0, 0);
+  return new Date(d.getTime() - INCHECKEN_UREN_VOORAF * 3600000);
+}
+
+/** Nu (of de testdatum om 12:00). */
+function nuMoment() {
+  if (!CONFIG.testDatum) return new Date();
+  const d = naarDatum(CONFIG.testDatum);
+  d.setHours(12, 0, 0, 0);
+  return d;
+}
+
+/** Eén keer per vlucht melden dat inchecken open is. */
+function controleerInchecken() {
+  data.vluchten.forEach((v) => {
+    const open = incheckenOpent(v);
+    if (!open) return;
+    const vertrek = new Date(open.getTime() + INCHECKEN_UREN_VOORAF * 3600000);
+    const nu = nuMoment();
+    const sleutel = `marokko-ingecheckt-gemeld-${v.nummer}-${v.datum}`;
+    if (nu < open || nu > vertrek || opslag.lees(sleutel)) return;
+    opslag.schrijf(sleutel, "ja");
+    const titel = `Inchecken open: ${v.nummer}`;
+    const tekst = `Je kunt nu online inchecken voor ${v.van} → ${v.naar} van ${dagDatum(v.datum)} ${v.vertrekTijd}.`;
+    toon(tekst);
+    if ("Notification" in window && Notification.permission === "granted" && navigator.serviceWorker) {
+      navigator.serviceWorker.ready.then((reg) => reg.showNotification(titel, { body: tekst, tag: `inchecken-${v.id}`, icon: "icons/icon-192.png" })).catch(() => {});
+    }
+  });
 }
 
 /** Korte samenvatting om veranderingen te herkennen (status, vertraging per kwartier, gate). */
@@ -789,6 +832,19 @@ function tegelVandaag(fase, vandaagIso) {
     </article>`;
 }
 
+/** Regel over online inchecken bij een vlucht. */
+function incheckHtml(v) {
+  const open = incheckenOpent(v);
+  if (!open) return "";
+  const nu = nuMoment();
+  const vertrek = new Date(open.getTime() + INCHECKEN_UREN_VOORAF * 3600000);
+  if (nu > vertrek) return "";
+  const wanneer = `${dagDatum(naarIso(open))} ${String(open.getHours()).padStart(2, "0")}:${String(open.getMinutes()).padStart(2, "0")}`;
+  return nu >= open ?
+    `<a class="btn btn--licht btn--klein" href="${INCHECKEN_URL}" target="_blank" rel="noopener">Nu online inchecken</a>` :
+    `<span class="vlucht__notitie">Online inchecken vanaf ${wanneer}</span>`;
+}
+
 function tegelVluchten() {
   const rijen = data.vluchten.map((v) => {
     const live = liveVlucht(v);
@@ -822,6 +878,8 @@ function tegelVluchten() {
           ${v.nummer ? `<a class="vlucht__link" href="https://www.flightradar24.com/data/flights/${encodeURIComponent(v.nummer.toLowerCase())}" target="_blank" rel="noopener">Live volgen</a>` : ""}
           ${v.notitie ? `<span class="vlucht__notitie">${esc(v.notitie)}</span>` : ""}
         </div>
+        <div class="vlucht__status">${incheckHtml(v)}
+        </div>
       </div>`;
   }).join("");
 
@@ -832,8 +890,8 @@ function tegelVluchten() {
         ${vluchtApiActief() ? `<button class="icon-btn icon-btn--plat" style="color:#fff" type="button" id="btn-vernieuw-vlucht" aria-label="Vluchtstatus vernieuwen">${icoon("i-refresh")}</button>` : ""}
       </div>
       ${rijen || `<p>Nog geen vluchten. Voeg ze toe bij Instellingen.</p>`}
-      ${vluchtApiActief() && "Notification" in window && Notification.permission === "default" ?
-        `<button class="btn btn--licht btn--klein" type="button" id="btn-meldingen" style="margin-top:10px">Meldingen bij vertraging aanzetten</button>` : ""}
+      ${"Notification" in window && Notification.permission === "default" ?
+        `<button class="btn btn--licht btn--klein" type="button" id="btn-meldingen" style="margin-top:10px">Meldingen aanzetten (inchecken${vluchtApiActief() ? ", vertraging" : ""})</button>` : ""}
     </article>`;
 }
 
@@ -2136,10 +2194,11 @@ async function start() {
 
   haalWeerOp();
   haalVluchtenOp();
+  controleerInchecken();
 
   // Bij terugkeren naar de app (bv. na een dag) alles bijwerken.
   document.addEventListener("visibilitychange", () => {
-    if (document.visibilityState === "visible") { tekenActiefScherm(); haalWeerOp(); haalVluchtenOp(); }
+    if (document.visibilityState === "visible") { tekenActiefScherm(); haalWeerOp(); haalVluchtenOp(); controleerInchecken(); }
   });
   window.addEventListener("online", () => { haalWeerOp(); haalVluchtenOp(); });
 }
