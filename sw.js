@@ -10,7 +10,7 @@
    Verhoog VERSIE als je bestanden wijzigt, dan wordt de oude cache gewist.
    ===================================================================== */
 
-const VERSIE = "marokko-v15";
+const VERSIE = "marokko-v17";
 const APP_CACHE = `${VERSIE}-app`;
 const TEGEL_CACHE = `${VERSIE}-tegels`;
 const MAX_TEGELS = 400;

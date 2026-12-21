@@ -150,23 +150,7 @@ main { max-width: 1120px; margin: 0 auto; padding: 4px 16px 0; outline: none; }
 .chip--licht { background: var(--bg); color: var(--tekst); }
 
 /* ---------- Weer ---------- */
-.weer-lijst { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; }
-.weer-rij { display: grid; grid-template-columns: 12px 1fr auto; gap: 10px; align-items: center; }
-.weer-rij .stip { width: 12px; height: 12px; border-radius: 50%; }
-.weer-rij__naam { font-weight: 600; line-height: 1.2; }
-.weer-rij__info { font-size: .8rem; color: var(--tekst-zacht); }
-.weer-rij__temp { display: flex; align-items: center; gap: 6px; font-family: var(--font-kop); font-weight: 600; font-size: 1.1rem; }
 
-/* ---------- Mini-kalender ---------- */
-.kal { width: 100%; border-collapse: separate; border-spacing: 3px; table-layout: fixed; }
-.kal caption { text-align: left; font-family: var(--font-kop); font-weight: 600; margin-bottom: 6px; }
-.kal th { font-size: .7rem; font-weight: 600; color: var(--tekst-zacht); }
-.kal td { text-align: center; font-size: .8rem; height: 30px; border-radius: 8px; font-variant-numeric: tabular-nums; }
-.kal td.reis { font-weight: 700; }
-.kal td.vandaag { outline: 2px solid var(--tekst); outline-offset: -2px; }
-.kal-legenda { display: flex; flex-wrap: wrap; gap: 4px 10px; font-size: .75rem; margin-top: 6px; }
-.kal-legenda span { display: inline-flex; align-items: center; gap: 4px; }
-.kal-legenda i { width: 10px; height: 10px; border-radius: 3px; display: inline-block; }
 
 /* ---------- Kaart ---------- */
 .kaart { height: 340px; border-radius: var(--radius); overflow: hidden; background: var(--grijs-blok); z-index: 0; }
@@ -182,6 +166,15 @@ main { max-width: 1120px; margin: 0 auto; padding: 4px 16px 0; outline: none; }
   position: relative; display: inline-block;
 }
 .kaart-hier-icon { background: none; border: 0; }
+.kaart-weer-icon { background: none; border: 0; }
+.kaart-weer {
+  display: inline-flex; align-items: center; gap: 4px; height: 24px; padding: 0 8px 0 3px; border-radius: 99px;
+  background: var(--wit); color: var(--tekst); box-shadow: 0 1px 4px rgba(0,0,0,.25); white-space: nowrap;
+  font: 600 12px/1 var(--font-kop);
+}
+.kaart-weer b { display: grid; place-items: center; width: 18px; height: 18px; border-radius: 50%; font-size: 10px; }
+.kaart-weer svg { width: 16px; height: 16px; }
+.kaart-weer--indicatie { background: rgba(255,255,255,.88); color: var(--tekst-zacht); }
 .leaflet-container { font-family: var(--font-tekst); }
 
 /* ---------- Reisdagen-lijst ---------- */
@@ -392,3 +385,22 @@ a.btn { text-decoration: none; }
 @media (min-width: 600px) {
   .vluchten { grid-auto-flow: row; grid-template-columns: 1fr 1fr; grid-auto-columns: auto; overflow: visible; }
 }
+
+/* ---------- Programma van de dag ---------- */
+.prog__kop { display: grid; grid-template-columns: auto 1fr auto; align-items: center; gap: 10px; margin-bottom: 10px; }
+.prog__titel { text-align: center; }
+.prog__titel .tegel__label { justify-content: center; margin-bottom: 2px; }
+.prog__kop .icon-btn svg { width: 22px; height: 22px; }
+.prog__kop .icon-btn[disabled] { opacity: .35; cursor: default; }
+.prog { list-style: none; margin: 0; padding: 0; display: grid; gap: 2px; }
+.prog__item { display: grid; grid-template-columns: 48px 26px 1fr; align-items: start; gap: 6px; padding: 7px 0; border-top: 1px solid var(--lijn); font-size: .9rem; line-height: 1.35; }
+.prog__item:first-child { border-top: 0; }
+.prog__tijd { font-family: var(--font-kop); font-weight: 600; }
+.prog__icoon { display: grid; place-items: center; width: 24px; height: 24px; border-radius: 50%; background: var(--bg); }
+.prog__icoon svg { width: 14px; height: 14px; }
+.prog__item--vlucht .prog__icoon { background: var(--blauw); color: var(--wit); }
+.prog__item--uitje .prog__icoon { background: #F7E1D8; color: #9A3D1E; }
+.prog__item--rit .prog__icoon { background: #D9D6CF; }
+.prog__notitie { background: var(--bg); border-radius: 12px; padding: 8px 12px; font-size: .85rem; margin: 10px 0 0; }
+.prog__nacht { display: flex; gap: 8px; align-items: center; font-size: .9rem; margin: 10px 0 0; }
+.prog__nacht svg { width: 18px; height: 18px; flex: none; }
