@@ -135,18 +135,60 @@ const opslag = (() => {
   } catch (e) {
     werkt = false;
   }
+  const ruwLees = (sleutel) => {
+    try { return werkt ? localStorage.getItem(sleutel) : geheugen[sleutel] ?? null; } catch (e) { return null; }
+  };
+  const ruwSchrijf = (sleutel, waarde) => {
+    try { if (werkt) localStorage.setItem(sleutel, waarde); else geheugen[sleutel] = waarde; } catch (e) {
+      toon("Opslaan mislukt: het geheugen van de browser is vol.");
+    }
+  };
+
+  // Met Face ID aan staan de reisgegevens versleuteld op dit toestel (AES-GCM).
+  // De app werkt met een ontsleutelde kopie in het geheugen en schrijft versleuteld weg.
+  const GEHEIM = new Set(["marokko-reis-v1", "marokko-start-v1"]);
+  const VOORVOEGSEL = "enc1:";
+  let apparaatSleutel = null;
+  const open = {};      // sleutel → ontsleutelde tekst
+  const wachtrij = {};  // sleutel → lopende schrijfactie (volgorde bewaren)
+
   return {
     lees(sleutel) {
-      try { return werkt ? localStorage.getItem(sleutel) : geheugen[sleutel] ?? null; } catch (e) { return null; }
+      if (GEHEIM.has(sleutel) && sleutel in open) return open[sleutel];
+      const w = ruwLees(sleutel);
+      return w && w.startsWith(VOORVOEGSEL) ? null : w;
     },
     schrijf(sleutel, waarde) {
-      try { if (werkt) localStorage.setItem(sleutel, waarde); else geheugen[sleutel] = waarde; } catch (e) {
-        toon("Opslaan mislukt: het geheugen van de browser is vol.");
+      if (GEHEIM.has(sleutel) && apparaatSleutel) {
+        open[sleutel] = waarde;
+        const k = apparaatSleutel;
+        wachtrij[sleutel] = (wachtrij[sleutel] || Promise.resolve()).then(async () => {
+          const pakket = await versleutelBytes(k, new TextEncoder().encode(waarde));
+          ruwSchrijf(sleutel, `${VOORVOEGSEL}${pakket.iv}:${pakket.ct}`);
+        }).catch((e) => console.warn("Versleuteld opslaan mislukt:", e));
+        return;
       }
+      delete open[sleutel];
+      ruwSchrijf(sleutel, waarde);
     },
     verwijder(sleutel) {
+      delete open[sleutel];
       try { if (werkt) localStorage.removeItem(sleutel); else delete geheugen[sleutel]; } catch (e) { /* niets */ }
-    }
+    },
+    /** Zet de sleutel voor versleutelde opslag (null = weer onversleuteld). */
+    zetApparaatSleutel(k) { apparaatSleutel = k; },
+    /** Ontsleutelt de versleutelde gegevens naar het geheugen. */
+    async laadGeheim() {
+      for (const sleutel of GEHEIM) {
+        const w = ruwLees(sleutel);
+        if (!w || !w.startsWith(VOORVOEGSEL) || !apparaatSleutel) continue;
+        const [iv, ct] = w.slice(VOORVOEGSEL.length).split(":");
+        open[sleutel] = new TextDecoder().decode(await ontsleutelBytes(apparaatSleutel, { iv, ct }));
+      }
+    },
+    /** Wacht tot alle versleutelde schrijfacties klaar zijn. */
+    async klaar() { await Promise.all(Object.values(wachtrij)); },
+    GEHEIM
   };
 })();
 
@@ -2000,6 +2042,11 @@ function openInstellingen() {
         <button class="btn btn--licht btn--klein" type="button" id="s-kopieer">Kopieer als tekst</button>
       </div>
     </div>
+    <div class="sectie" id="s-faceid-sectie" hidden>
+      <h3>Face ID</h3>
+      <p class="hint" id="s-faceid-uitleg"></p>
+      <button class="btn btn--licht btn--klein" type="button" id="s-faceid"></button>
+    </div>
     <div class="sectie">
       <h3>Uitloggen</h3>
       <p class="hint">Wist de reisgegevens van dit apparaat. Daarna is het wachtwoord weer nodig.</p>
@@ -2038,6 +2085,7 @@ function openInstellingen() {
   }, () => {
     $("#s-export").addEventListener("click", exporteer);
     $("#s-uitloggen").addEventListener("click", uitloggen);
+    toonFaceIdInstelling();
     $("#s-kopieer").addEventListener("click", async () => {
       try {
         await navigator.clipboard.writeText(JSON.stringify(data, null, 2));
@@ -2109,6 +2157,25 @@ const SLEUTEL_OPSLAG = "marokko-sleutel-v1";   // afgeleide sleutel + zout
 const START_OPSLAG = "marokko-start-v1";       // ontsleutelde startgegevens (voor offline)
 
 const naarBytes = (tekst) => Uint8Array.from(atob(tekst), (c) => c.charCodeAt(0));
+function naarB64(bytes) {
+  const b = bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes);
+  let tekst = "";
+  for (let i = 0; i < b.length; i += 0x8000) tekst += String.fromCharCode.apply(null, b.subarray(i, i + 0x8000));
+  return btoa(tekst);
+}
+const willekeurig = (n) => crypto.getRandomValues(new Uint8Array(n));
+
+async function versleutelBytes(sleutel, bytes) {
+  const iv = willekeurig(12);
+  const ct = await crypto.subtle.encrypt({ name: "AES-GCM", iv }, sleutel, bytes);
+  return { iv: naarB64(iv), ct: naarB64(ct) };
+}
+async function ontsleutelBytes(sleutel, pakket) {
+  return new Uint8Array(await crypto.subtle.decrypt({ name: "AES-GCM", iv: naarBytes(pakket.iv) }, sleutel, naarBytes(pakket.ct)));
+}
+
+// De sleutel van de kluis (uit het wachtwoord) tijdens deze sessie, nodig om Face ID aan of uit te zetten.
+let kluisSleutelSessie = null, kluisZoutSessie = null;
 
 async function haalKluis() {
   const antwoord = await fetch(KLUIS_BESTAND, { cache: "no-cache" });
@@ -2132,7 +2199,10 @@ async function ontsleutel(kluis, sleutel) {
 async function automatischOntgrendelen() {
   let bewaard = null;
   try { bewaard = JSON.parse(opslag.lees(SLEUTEL_OPSLAG)); } catch (e) { bewaard = null; }
+  if (faceIdGegevens()) return null; // Face ID staat aan: eerst ontgrendelen
   if (!bewaard || !bewaard.jwk) return null;
+  kluisZoutSessie = bewaard.zout;
+  try { kluisSleutelSessie = await crypto.subtle.importKey("jwk", bewaard.jwk, { name: "AES-GCM" }, true, ["decrypt"]); } catch (e) { /* later */ }
   let kluis;
   try {
     kluis = await haalKluis();
@@ -2151,14 +2221,44 @@ async function automatischOntgrendelen() {
   }
 }
 
-/** Toont het inlogscherm en wacht tot het wachtwoord klopt. Geeft de startgegevens. */
+/** Toont het inlogscherm en wacht tot het wachtwoord klopt (of Face ID). Geeft de startgegevens. */
 function inlogScherm() {
   const scherm = $("#login");
   scherm.hidden = false;
   document.body.classList.add("vergrendeld");
   const form = $("#login-form"), veld = $("#login-wachtwoord"), fout = $("#login-fout"), knop = $("#login-knop");
-  veld.focus();
+  const faceKnop = $("#login-faceid");
+  const fid = faceIdGegevens();
+  faceKnop.hidden = !fid;
+  $("#login-uitleg").textContent = fid ? "Ontgrendel met Face ID, of log in met het reiswachtwoord." : "Log in met het reiswachtwoord.";
+  if (!fid) veld.focus();
+
   return new Promise((klaar) => {
+    const open = (start) => {
+      veld.value = "";
+      scherm.hidden = true;
+      document.body.classList.remove("vergrendeld");
+      klaar(start);
+    };
+
+    if (fid) {
+      const probeer = async () => {
+        fout.textContent = "";
+        faceKnop.disabled = true;
+        try {
+          open(await ontgrendelMetFaceId(fid));
+        } catch (err) {
+          if (err && err.name !== "NotAllowedError" && err.name !== "AbortError") {
+            fout.textContent = "Face ID lukte niet. Probeer het opnieuw of gebruik het wachtwoord.";
+          }
+        } finally {
+          faceKnop.disabled = false;
+        }
+      };
+      faceKnop.onclick = probeer;
+      probeer(); // meteen vragen; weigert de browser dat zonder tik, dan staat de knop klaar
+    }
+
     form.onsubmit = async (e) => {
       e.preventDefault();
       fout.textContent = "";
@@ -2177,12 +2277,27 @@ function inlogScherm() {
           veld.select();
           return;
         }
-        opslag.schrijf(SLEUTEL_OPSLAG, JSON.stringify({ zout: kluis.zout, jwk: await crypto.subtle.exportKey("jwk", sleutel) }));
+        kluisSleutelSessie = sleutel;
+        kluisZoutSessie = kluis.zout;
+        const fid2 = faceIdGegevens();
+        if (fid2) {
+          // Face ID staat aan: het wachtwoord opent ook de versleutelde gegevens op dit toestel.
+          try {
+            const ruw = await ontsleutelBytes(sleutel, fid2.viaWachtwoord);
+            opslag.zetApparaatSleutel(await crypto.subtle.importKey("raw", ruw, "AES-GCM", false, ["encrypt", "decrypt"]));
+            await opslag.laadGeheim();
+          } catch (err) {
+            // Nieuw wachtwoord: de oude gegevens op dit toestel zijn niet meer te openen. Begin opnieuw.
+            opslag.zetApparaatSleutel(null);
+            [START_OPSLAG, OPSLAG_SLEUTEL, FACEID_OPSLAG].forEach((k) => opslag.verwijder(k));
+            toon("Het wachtwoord is veranderd. Face ID is uitgezet; zet het opnieuw aan bij Instellingen.");
+          }
+        }
+        if (!faceIdGegevens()) {
+          opslag.schrijf(SLEUTEL_OPSLAG, JSON.stringify({ zout: kluis.zout, jwk: await crypto.subtle.exportKey("jwk", sleutel) }));
+        }
         opslag.schrijf(START_OPSLAG, JSON.stringify(start));
-        veld.value = "";
-        scherm.hidden = true;
-        document.body.classList.remove("vergrendeld");
-        klaar(start);
+        open(start);
       } catch (err) {
         fout.textContent = err.message === "onveilig" ?
           "Inloggen werkt alleen via https of localhost (zie README)." :
@@ -2195,10 +2310,153 @@ function inlogScherm() {
   });
 }
 
+/* ----- Face ID (passkey met de PRF-uitbreiding van WebAuthn) -----
+   Bij het aanzetten maakt de app een passkey voor deze site. Face ID geeft via
+   die passkey een geheim terug (PRF) waarmee de sleutel van dit toestel wordt
+   ontgrendeld. Die sleutel versleutelt de reisgegevens op het toestel. Het
+   wachtwoord kan dezelfde sleutel ook openen, als reserve. Werkt op iPhone met
+   iOS 18 of nieuwer (Safari of de app op het beginscherm). */
+
+const FACEID_OPSLAG = "marokko-faceid-v1";
+const FACEID_INFO = new TextEncoder().encode("marokko-faceid-v1");
+
+function faceIdGegevens() {
+  try { return JSON.parse(opslag.lees(FACEID_OPSLAG)); } catch (e) { return null; }
+}
+
+async function faceIdMogelijk() {
+  try {
+    return !!(window.PublicKeyCredential && window.isSecureContext &&
+      await PublicKeyCredential.isUserVerifyingPlatformAuthenticatorAvailable());
+  } catch (e) { return false; }
+}
+
+async function sleutelUitPrf(prf) {
+  const basis = await crypto.subtle.importKey("raw", prf, "HKDF", false, ["deriveKey"]);
+  return crypto.subtle.deriveKey({ name: "HKDF", hash: "SHA-256", salt: new Uint8Array(32), info: FACEID_INFO },
+    basis, { name: "AES-GCM", length: 256 }, false, ["encrypt", "decrypt"]);
+}
+
+/** Vraagt Face ID en geeft het PRF-geheim van de passkey. */
+async function vraagPrf(credId, zout) {
+  const bewijs = await navigator.credentials.get({ publicKey: {
+    challenge: willekeurig(32), rpId: location.hostname, timeout: 60000, userVerification: "required",
+    allowCredentials: [{ type: "public-key", id: naarBytes(credId) }],
+    extensions: { prf: { eval: { first: naarBytes(zout) } } }
+  } });
+  const prf = bewijs.getClientExtensionResults().prf;
+  if (!prf || !prf.results || !prf.results.first) throw new Error("geen-prf");
+  return new Uint8Array(prf.results.first);
+}
+
+async function ontgrendelMetFaceId(fid) {
+  const prfSleutel = await sleutelUitPrf(await vraagPrf(fid.credId, fid.zout));
+  const ruw = await ontsleutelBytes(prfSleutel, fid.viaFaceId);
+  const apparaat = await crypto.subtle.importKey("raw", ruw, "AES-GCM", false, ["encrypt", "decrypt"]);
+  opslag.zetApparaatSleutel(apparaat);
+  await opslag.laadGeheim();
+  const jwk = JSON.parse(new TextDecoder().decode(await ontsleutelBytes(apparaat, fid.kluisSleutel)));
+  kluisSleutelSessie = await crypto.subtle.importKey("jwk", jwk, { name: "AES-GCM" }, true, ["decrypt"]);
+  kluisZoutSessie = fid.kluisZout;
+  // Online: haal de nieuwste reisgegevens op; offline: gebruik de laatst bewaarde.
+  try {
+    const kluis = await haalKluis();
+    if (kluis.zout === fid.kluisZout) {
+      const start = await ontsleutel(kluis, kluisSleutelSessie);
+      opslag.schrijf(START_OPSLAG, JSON.stringify(start));
+      return start;
+    }
+  } catch (e) { /* offline */ }
+  const bewaard = opslag.lees(START_OPSLAG);
+  if (!bewaard) throw new Error("geen gegevens");
+  return JSON.parse(bewaard);
+}
+
+/** Zet Face ID aan (vanuit een tik op een knop). */
+async function zetFaceIdAan() {
+  if (!kluisSleutelSessie) throw new Error("Log eerst opnieuw in met het wachtwoord.");
+  const zout = willekeurig(32);
+  const passkey = await navigator.credentials.create({ publicKey: {
+    rp: { name: "Marokko-reisapp", id: location.hostname },
+    user: { id: willekeurig(16), name: "Marokko-reis", displayName: "Marokko-reis" },
+    challenge: willekeurig(32),
+    pubKeyCredParams: [{ type: "public-key", alg: -7 }, { type: "public-key", alg: -257 }],
+    authenticatorSelection: { authenticatorAttachment: "platform", residentKey: "required", requireResidentKey: true, userVerification: "required" },
+    timeout: 60000,
+    extensions: { prf: { eval: { first: zout } } }
+  } });
+  const ext = passkey.getClientExtensionResults().prf || {};
+  if (!ext.enabled && !(ext.results && ext.results.first)) throw new Error("geen-prf");
+  const credId = naarB64(passkey.rawId);
+  // iOS geeft het geheim vaak pas bij het eerste gebruik: dan nog één keer Face ID.
+  const prf = ext.results && ext.results.first ? new Uint8Array(ext.results.first) : await vraagPrf(credId, naarB64(zout));
+  const prfSleutel = await sleutelUitPrf(prf);
+
+  const ruw = willekeurig(32);
+  const apparaat = await crypto.subtle.importKey("raw", ruw, "AES-GCM", false, ["encrypt", "decrypt"]);
+  const kluisJwk = await crypto.subtle.exportKey("jwk", kluisSleutelSessie);
+  const wachtwoordJwk = { ...kluisJwk };
+  delete wachtwoordJwk.key_ops;
+  const wachtwoordSleutel = await crypto.subtle.importKey("jwk", wachtwoordJwk, { name: "AES-GCM" }, false, ["encrypt", "decrypt"]);
+
+  opslag.schrijf(FACEID_OPSLAG, JSON.stringify({
+    credId, zout: naarB64(zout), kluisZout: kluisZoutSessie,
+    viaFaceId: await versleutelBytes(prfSleutel, ruw),
+    viaWachtwoord: await versleutelBytes(wachtwoordSleutel, ruw),
+    kluisSleutel: await versleutelBytes(apparaat, new TextEncoder().encode(JSON.stringify(kluisJwk)))
+  }));
+  // Gegevens versleuteld herschrijven en de leesbare sleutel weghalen.
+  const waarden = [...opslag.GEHEIM].map((k) => [k, opslag.lees(k)]);
+  opslag.zetApparaatSleutel(apparaat);
+  waarden.forEach(([k, w]) => { if (w != null) opslag.schrijf(k, w); });
+  await opslag.klaar();
+  opslag.verwijder(SLEUTEL_OPSLAG);
+}
+
+/** Zet Face ID uit: terug naar ontgrendelen zonder vraag (zoals voorheen). */
+async function zetFaceIdUit() {
+  if (!kluisSleutelSessie) throw new Error("Log eerst opnieuw in met het wachtwoord.");
+  const waarden = [...opslag.GEHEIM].map((k) => [k, opslag.lees(k)]);
+  await opslag.klaar();
+  opslag.zetApparaatSleutel(null);
+  waarden.forEach(([k, w]) => { if (w != null) opslag.schrijf(k, w); });
+  opslag.schrijf(SLEUTEL_OPSLAG, JSON.stringify({ zout: kluisZoutSessie, jwk: await crypto.subtle.exportKey("jwk", kluisSleutelSessie) }));
+  opslag.verwijder(FACEID_OPSLAG);
+}
+
+/** Vult het Face ID-blok in Instellingen. */
+async function toonFaceIdInstelling() {
+  const sectie = $("#s-faceid-sectie");
+  if (!sectie || !(await faceIdMogelijk())) return;
+  const knop = $("#s-faceid"), uitleg = $("#s-faceid-uitleg");
+  const teken = () => {
+    const aan = !!faceIdGegevens();
+    uitleg.textContent = aan ?
+      "Aan. De app vraagt Face ID bij het openen; de reisgegevens staan versleuteld op dit toestel. Het wachtwoord werkt altijd als reserve." :
+      "Ontgrendel de app voortaan met Face ID. De reisgegevens op dit toestel worden dan versleuteld. Vereist iOS 18 of nieuwer.";
+    knop.textContent = aan ? "Face ID uitzetten" : "Face ID aanzetten";
+  };
+  teken();
+  sectie.hidden = false;
+  knop.onclick = async () => {
+    knop.disabled = true;
+    try {
+      if (faceIdGegevens()) { await zetFaceIdUit(); toon("Face ID staat uit."); }
+      else { await zetFaceIdAan(); toon("Face ID staat aan. Vanaf nu ontgrendel je de app met Face ID."); }
+    } catch (e) {
+      toon(e.message === "geen-prf" ? "Dit toestel of deze browser ondersteunt dit nog niet (iOS 18 of nieuwer nodig)." :
+        e.name === "NotAllowedError" ? "Face ID is geannuleerd." : e.message.startsWith("Log eerst") ? e.message : "Face ID aanzetten lukte niet.");
+    } finally {
+      knop.disabled = false;
+      teken();
+    }
+  };
+}
+
 /** Wist sleutel en reisgegevens van dit apparaat. */
 async function uitloggen() {
   if (!(await vraag("Uitloggen wist de reisgegevens van dit apparaat, ook je uitgaven en afgevinkte items. Maak eerst een back-up als je die wilt bewaren. Doorgaan?"))) return;
-  [SLEUTEL_OPSLAG, START_OPSLAG, OPSLAG_SLEUTEL, CACHE_SLEUTEL].forEach((k) => opslag.verwijder(k));
+  [SLEUTEL_OPSLAG, START_OPSLAG, OPSLAG_SLEUTEL, CACHE_SLEUTEL, FACEID_OPSLAG].forEach((k) => opslag.verwijder(k));
   await bijlagen.wisAlles();
   location.reload();
 }
