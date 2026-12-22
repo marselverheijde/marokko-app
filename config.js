@@ -31,8 +31,8 @@ window.APP_CONFIG = {
   // De publieke sleutel ("anon"/"publishable") mag openbaar zijn: alle gegevens zijn versleuteld
   // en alleen het gedeelde account (wachtwoord afgeleid van het reiswachtwoord) kan lezen of schrijven.
   gedeeld: {
-    url: "",        // bv. "https://abcdefgh.supabase.co"
-    sleutel: "",    // publieke sleutel van het project
+    url: "https://txlhgfoiwzwwchavzpqa.supabase.co",
+    sleutel: "sb_publishable_dBnB1kievueYy5RZkAFJiw_K0-HkD2g", // publieke sleutel van het project
     email: "reizigers@marokko-reisapp.nl"
   },
 
