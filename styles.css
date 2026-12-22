@@ -339,8 +339,9 @@ body.vergrendeld { padding-bottom: 0; }
 .uitje { display: grid; grid-template-columns: 1fr 44px; gap: 8px; padding: 8px 0; border-top: 1px solid var(--lijn); }
 .uitje__titel { font-weight: 600; }
 .uitje a { font-size: .85rem; font-weight: 600; }
-.toevoeg-uitje summary { cursor: pointer; font-weight: 600; min-height: 44px; display: flex; align-items: center; }
-.toevoeg-uitje[open] summary { margin-bottom: 8px; }
+.prog__bewerk { all: unset; cursor: pointer; display: inline; text-decoration: underline dotted 1px; text-underline-offset: 3px; }
+.prog__bewerk svg { width: 13px; height: 13px; margin-left: 5px; vertical-align: -1px; opacity: .55; }
+.prog__bewerk:focus-visible { outline: 2px solid var(--blauw); outline-offset: 2px; border-radius: 4px; }
 .kopieerbaar { user-select: all; -webkit-user-select: all; }
 a.btn { text-decoration: none; }
 .vlucht__link { color: var(--wit); font-weight: 600; font-size: .85rem; text-decoration: underline; min-height: 32px; display: inline-flex; align-items: center; }

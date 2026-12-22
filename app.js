@@ -933,7 +933,7 @@ function programmaVanDag(iso) {
     }
   });
   (data.activiteiten || []).filter((a) => a.datum === iso).forEach((a) => {
-    items.push({ t: begin + tijdNaarUren(a.tijd, 23.9), icoon: "i-star", soort: "uitje", zonderTijd: !a.tijd, plek: data.plekken.find((p) => String(p.id) === String(a.plekId)),
+    items.push({ t: begin + tijdNaarUren(a.tijd, 23.9), icoon: "i-star", soort: "uitje", uitjeId: a.id, zonderTijd: !a.tijd, plek: data.plekken.find((p) => String(p.id) === String(a.plekId)),
       tekst: `${a.titel}${a.status === "idee" ? " (idee, nog niet geboekt)" : ""}` });
   });
   items.sort((x, y) => x.t - y.t);
@@ -953,7 +953,7 @@ function tegelProgramma() {
       <li class="prog__item prog__item--${it.soort}">
         <span class="prog__tijd">${it.tijd || "—"}</span>
         <span class="prog__icoon">${icoon(it.icoon)}</span>
-        <span class="prog__tekst">${esc(it.tekst)}</span>
+        ${it.uitjeId ? `<button class="prog__tekst prog__bewerk" type="button" data-uitje-bewerk="${esc(it.uitjeId)}" aria-label="${esc(it.tekst)} wijzigen">${esc(it.tekst)}${icoon("i-edit")}</button>` : `<span class="prog__tekst">${esc(it.tekst)}</span>`}
       </li>`).join("");
   return `
     <article class="tegel tegel--wit tegel--breed tegel--programma" id="tegel-programma" aria-label="Programma van ${dagDatum(iso)}">
@@ -970,6 +970,7 @@ function tegelProgramma() {
       ${nacht ? `<p class="prog__nacht">${icoon("i-bed")}<span>Slapen in <strong>${esc(nacht.naam)}</strong>${nacht.verblijf ? ` · ${esc(nacht.verblijf)}` : ""}</span></p>` : ""}
       <div class="btn-rij">
         ${nacht ? `<button class="btn btn--klein" type="button" data-plek-detail="${esc(nacht.id)}">${icoon("i-list")} Details ${esc(nacht.naam)}</button>` : ""}
+        <button class="btn btn--licht btn--klein" type="button" data-uitje-nieuw="${iso}">${icoon("i-plus")} Uitje</button>
         <button class="btn btn--licht btn--klein" type="button" data-prog-notitie="${iso}">${icoon("i-edit")} ${notitie ? "Notitie bewerken" : "Notitie"}</button>
         ${!isVandaag && vandaag() >= data.reis.vertrek && vandaag() <= data.reis.terug ? `<button class="btn btn--klein" type="button" data-prog="vandaag">Naar vandaag</button>` : ""}
       </div>
@@ -978,17 +979,30 @@ function tegelProgramma() {
 
 /** Knoppen van de programmategel: alleen de tegel opnieuw tekenen (de kaart blijft staan). */
 function koppelProgramma(el) {
-  el.querySelectorAll("#tegel-programma [data-prog]").forEach((knop) => knop.addEventListener("click", () => {
-    const huidig = programmaDag || standaardProgrammaDag();
-    programmaDag = knop.dataset.prog === "vandaag" ? null : plusDagen(huidig, +knop.dataset.prog);
-    const oud = $("#tegel-programma", el);
-    oud.outerHTML = tegelProgramma();
+  const tegel = $("#tegel-programma", el);
+  if (!tegel) return;
+  const herteken = (focusOp) => {
+    $("#tegel-programma", el).outerHTML = tegelProgramma();
     const nieuw = $("#tegel-programma", el);
     koppelProgramma(el);
     nieuw.querySelectorAll("[data-plek-detail]").forEach((k) => k.addEventListener("click", () => openPlekDetails(k.dataset.plekDetail)));
     nieuw.querySelectorAll("[data-prog-notitie]").forEach((k) => k.addEventListener("click", () => bewerkDag(k.dataset.progNotitie)));
-    const focus = nieuw.querySelector(`[data-prog="${knop.dataset.prog}"]:not([disabled])`) || nieuw.querySelector("[data-prog]:not([disabled])");
+    const focus = (focusOp && nieuw.querySelector(focusOp)) || nieuw.querySelector("[data-prog]:not([disabled])");
     if (focus) focus.focus();
+  };
+  tegel.querySelectorAll("[data-prog]").forEach((knop) => knop.addEventListener("click", () => {
+    const huidig = programmaDag || standaardProgrammaDag();
+    programmaDag = knop.dataset.prog === "vandaag" ? null : plusDagen(huidig, +knop.dataset.prog);
+    herteken(`[data-prog="${knop.dataset.prog}"]:not([disabled])`);
+  }));
+  tegel.querySelectorAll("[data-uitje-bewerk]").forEach((k) => k.addEventListener("click", () => {
+    const a = data.activiteiten.find((x) => String(x.id) === k.dataset.uitjeBewerk);
+    if (a) bewerkUitje(a, {}, () => { sluitDialoog(); herteken(); });
+  }));
+  tegel.querySelectorAll("[data-uitje-nieuw]").forEach((k) => k.addEventListener("click", () => {
+    const iso = k.dataset.uitjeNieuw;
+    const plek = plekOpDatum(iso) || data.plekken[data.plekken.length - 1];
+    bewerkUitje(null, { datum: iso, plekId: plek && plek.id }, () => { sluitDialoog(); programmaDag = iso; herteken(); });
   }));
 }
 
@@ -1842,19 +1856,9 @@ async function openPlekDetails(plekId) {
             ${a.notitie ? `<div class="hint">${esc(a.notitie)}</div>` : ""}
             ${veiligeLink(a.link) ? `<a href="${esc(veiligeLink(a.link))}" target="_blank" rel="noopener">Link openen</a>` : ""}
           </div>
-          <button class="icon-btn icon-btn--plat" type="button" data-wis-uitje="${esc(a.id)}" aria-label="${esc(a.titel)} verwijderen">${icoon("i-trash")}</button>
+          <button class="icon-btn icon-btn--plat" type="button" data-bewerk-uitje="${esc(a.id)}" aria-label="${esc(a.titel)} wijzigen">${icoon("i-edit")}</button>
         </li>`).join("") || `<li class="leeg">Nog geen uitjes.</li>`}</ul>
-      <details class="toevoeg-uitje">
-        <summary>Uitje toevoegen</summary>
-        <div class="veld"><label for="a-titel">Wat</label><input id="a-titel"></div>
-        <div class="veld-rij">
-          <div class="veld"><label for="a-datum">Datum</label><input id="a-datum" type="date" value="${p.van}" min="${p.van}" max="${eind}"></div>
-          <div class="veld"><label for="a-tijd">Tijd</label><input id="a-tijd" type="time"></div>
-        </div>
-        <div class="veld"><label for="a-link">Link</label><input id="a-link" type="url" inputmode="url" placeholder="https://"></div>
-        <div class="veld"><label for="a-status">Status</label><select id="a-status"><option value="geboekt">Geboekt</option><option value="idee">Idee</option></select></div>
-        <button class="btn btn--klein" type="button" id="a-voegtoe">${icoon("i-plus")} Toevoegen</button>
-      </details>
+      <button class="btn btn--licht btn--klein" type="button" id="a-nieuw">${icoon("i-plus")} Uitje toevoegen</button>
     </section>
 
     ${dagen.length ? `<section class="sectie"><h3>Programma</h3>${dagen.map((d) =>
@@ -1889,25 +1893,63 @@ async function openPlekDetails(plekId) {
       if (typeof Gedeeld !== "undefined") Gedeeld.bijlageGewist(k.dataset.wisBijlage);
       openPlekDetails(p.id);
     }));
-    f.querySelectorAll("[data-wis-uitje]").forEach((k) => k.addEventListener("click", async () => {
-      if (!(await vraag("Dit uitje verwijderen?"))) return;
-      data.activiteiten = data.activiteiten.filter((a) => String(a.id) !== k.dataset.wisUitje);
-      bewaar();
-      openPlekDetails(p.id);
+    f.querySelectorAll("[data-bewerk-uitje]").forEach((k) => k.addEventListener("click", () => {
+      const a = data.activiteiten.find((x) => String(x.id) === k.dataset.bewerkUitje);
+      if (a) bewerkUitje(a, {}, () => openPlekDetails(p.id));
     }));
-    $("#a-voegtoe").addEventListener("click", () => {
-      const titel = $("#a-titel").value.trim();
-      if (!titel) { toon("Vul in wat het uitje is."); $("#a-titel").focus(); return; }
-      data.activiteiten.push({ id: nieuwId(), plekId: p.id, titel, datum: $("#a-datum").value, tijd: $("#a-tijd").value,
-        link: $("#a-link").value.trim(), status: $("#a-status").value, notitie: "" });
-      bewaar();
-      toon("Uitje toegevoegd.");
-      openPlekDetails(p.id);
-    });
+    $("#a-nieuw").addEventListener("click", () => bewerkUitje(null, { plekId: p.id, datum: p.van }, () => openPlekDetails(p.id)));
   });
   // Het venster opent bovenaan, niet bij het eerste invoerveld.
   $("#dialoog").scrollTop = 0;
   $("#dialoog-sluit").focus();
+}
+
+/* ----- Uitje of tripje toevoegen / wijzigen -----
+   Opent een eigen venster; daarna roept het `terug` aan (bv. het plekvenster of de programmategel). */
+function bewerkUitje(uitje, standaard, terug) {
+  const nieuw = !uitje;
+  const a = uitje || { titel: "", datum: standaard.datum || "", tijd: "", link: "", status: "geboekt", notitie: "", plekId: standaard.plekId };
+  const plekKeuze = data.plekken.map((p) =>
+    `<option value="${esc(p.id)}" ${String(p.id) === String(a.plekId) ? "selected" : ""}>${esc(p.naam)}</option>`).join("");
+  const html = `
+    <div class="sectie">
+      <div class="veld"><label for="u-titel">Wat</label><input id="u-titel" name="titel" required value="${esc(a.titel)}" placeholder="bv. Dagtocht Imlil"></div>
+      <div class="veld-rij">
+        <div class="veld"><label for="u-datum">Datum</label><input id="u-datum" name="datum" type="date" value="${esc(a.datum || "")}" min="${data.reis.vertrek}" max="${data.reis.terug}"></div>
+        <div class="veld"><label for="u-tijd">Tijd</label><input id="u-tijd" name="tijd" type="time" value="${esc(a.tijd || "")}"></div>
+      </div>
+      <div class="veld-rij">
+        <div class="veld"><label for="u-plek">Locatie</label><select id="u-plek" name="plek">${plekKeuze}</select></div>
+        <div class="veld"><label for="u-status">Status</label><select id="u-status" name="status">
+          <option value="geboekt" ${a.status !== "idee" ? "selected" : ""}>Geboekt</option>
+          <option value="idee" ${a.status === "idee" ? "selected" : ""}>Idee</option></select></div>
+      </div>
+      <div class="veld"><label for="u-link">Link</label><input id="u-link" name="link" type="url" inputmode="url" placeholder="https://" value="${esc(a.link || "")}"></div>
+      <div class="veld"><label for="u-notitie">Notitie</label><textarea id="u-notitie" name="notitie" rows="3" placeholder="Ophalen, contactpersoon, bevestiging…">${esc(a.notitie || "")}</textarea></div>
+    </div>
+    <div class="btn-rij">
+      <button class="btn" type="submit">${icoon("i-check")} ${nieuw ? "Toevoegen" : "Opslaan"}</button>
+      ${nieuw ? "" : `<button class="btn btn--licht" type="button" id="u-wis">${icoon("i-trash")} Verwijderen</button>`}
+    </div>`;
+  openDialoog(nieuw ? "Uitje toevoegen" : "Uitje wijzigen", html, (f) => {
+    const titel = f.titel.value.trim();
+    if (!titel) { toon("Vul in wat het uitje is."); f.titel.focus(); return false; }
+    const waarden = { titel, datum: f.datum.value, tijd: f.tijd.value, plekId: data.plekken.find((p) => String(p.id) === f.plek.value)?.id ?? a.plekId,
+      status: f.status.value, link: f.link.value.trim(), notitie: f.notitie.value.trim() };
+    if (nieuw) data.activiteiten.push({ id: nieuwId(), ...waarden }); else Object.assign(uitje, waarden);
+    bewaar();
+    toon(nieuw ? "Uitje toegevoegd." : "Uitje opgeslagen.");
+    if (terug) { terug(); return false; }
+  }, (f) => {
+    const wis = $("#u-wis", f);
+    if (wis) wis.addEventListener("click", async () => {
+      if (!(await vraag("Dit uitje verwijderen?"))) return;
+      data.activiteiten = data.activiteiten.filter((x) => x !== uitje);
+      bewaar();
+      toon("Uitje verwijderd.");
+      if (terug) terug(); else sluitDialoog();
+    });
+  });
 }
 
 /* ----- Programma van één dag bewerken ----- */
