@@ -1642,6 +1642,124 @@ function bewerkLijstItem(lijst, item) {
   });
 }
 
+/* ----- Praten met AI -----
+   De vraag gaat met de reisgegevens naar de Supabase-functie "praat" (die Claude aanroept).
+   Het antwoord bevat voorgestelde wijzigingen; die gebeuren pas na "Toepassen". */
+let aiGesprek = []; // { rol: "ik" | "ai", tekst, wijzigingen?, toegepast? }
+
+const AI_VELDEN = {
+  activiteiten: ["titel", "datum", "tijd", "plekId", "status", "link", "notitie"],
+  todos: ["tekst", "klaar", "deadline", "notitie", "link"],
+  paklijst: ["tekst", "categorie", "klaar", "notitie", "link"],
+  uitgaven: ["bedrag", "valuta", "categorie", "datum", "notitie", "betaald"],
+  plekken: ["verblijf", "bevestiging", "checkin", "notitie", "link"]
+};
+
+function aiGegevens() {
+  const r = data.reis;
+  return {
+    reis: { titel: r.titel, vertrek: r.vertrek, terug: r.terug, reizigers: r.reizigers, budget: r.budget, koersMadPerEuro: r.koers },
+    plekken: data.plekken.map((p) => ({ id: p.id, naam: p.naam, van: p.van, nachten: p.nachten, verblijf: p.verblijf, bevestiging: p.bevestiging,
+      checkin: p.checkin, notitie: p.notitie, link: p.link, reistijdNaarVolgende: p.reistijdNaarVolgende, vervoerNaarVolgende: p.vervoerNaarVolgende })),
+    vluchten: data.vluchten, activiteiten: data.activiteiten, todos: data.todos, paklijst: data.paklijst,
+    uitgaven: data.uitgaven, dagNotities: data.dagNotities
+  };
+}
+
+/** Voert één voorgestelde wijziging uit. Geeft true als het lukte. */
+function pasAiWijzigingToe(w) {
+  let velden = {};
+  try { velden = JSON.parse(w.velden_json || "{}") || {}; } catch (e) { return false; }
+  if (w.lijst === "dagNotities") {
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(w.id)) return false;
+    const tekst = w.actie === "verwijderen" ? "" : String(velden.tekst ?? "").trim();
+    if (tekst) data.dagNotities[w.id] = tekst; else delete data.dagNotities[w.id];
+    return true;
+  }
+  const toegestaan = AI_VELDEN[w.lijst];
+  const lijst = data[w.lijst];
+  if (!toegestaan || !Array.isArray(lijst)) return false;
+  const schoon = {};
+  toegestaan.forEach((k) => { if (k in velden) schoon[k] = velden[k]; });
+  if ("bedrag" in schoon) { schoon.bedrag = Math.round(Number(schoon.bedrag) * 100) / 100; if (!Number.isFinite(schoon.bedrag)) return false; }
+  if ("plekId" in schoon) { const p = data.plekken.find((x) => String(x.id) === String(schoon.plekId)); if (!p) return false; schoon.plekId = p.id; }
+  const item = lijst.find((x) => String(x.id) === String(w.id));
+  if (w.actie === "toevoegen") {
+    if (w.lijst === "plekken") return false;
+    const basis = { activiteiten: { titel: "", status: "geboekt" }, todos: { tekst: "", klaar: false }, paklijst: { tekst: "", categorie: "overig", klaar: false },
+      uitgaven: { bedrag: 0, valuta: "EUR", categorie: "overig", datum: vandaag(), notitie: "", betaald: false } }[w.lijst];
+    const nieuw = { id: nieuwId(), ...basis, ...schoon };
+    if (w.lijst === "paklijst" && !CATEGORIEEN_PAK.some((c) => c.id === nieuw.categorie)) nieuw.categorie = CATEGORIEEN_PAK[0].id;
+    if (w.lijst === "activiteiten" && nieuw.plekId === undefined) { const p = plekOpDatum(nieuw.datum) || data.plekken[0]; if (p) nieuw.plekId = p.id; }
+    if (!(nieuw.titel || nieuw.tekst || nieuw.bedrag)) return false;
+    lijst.push(nieuw);
+    return true;
+  }
+  if (!item) return false;
+  if (w.actie === "wijzigen") { Object.assign(item, schoon); return true; }
+  if (w.actie === "verwijderen" && w.lijst !== "plekken") { data[w.lijst] = lijst.filter((x) => x !== item); return true; }
+  return false;
+}
+
+function openAi() {
+  const berichten = () => aiGesprek.map((b, i) => `
+    <div class="ai-bericht ai-bericht--${b.rol}">
+      <p>${esc(b.tekst).replace(/\n/g, "<br>")}</p>
+      ${b.wijzigingen && b.wijzigingen.length ? `
+        <ul class="ai-wijzigingen">${b.wijzigingen.map((w) => `<li>${icoon(w.actie === "verwijderen" ? "i-trash" : w.actie === "toevoegen" ? "i-plus" : "i-edit")}<span>${esc(w.uitleg)}</span></li>`).join("")}</ul>
+        ${b.toegepast ? `<p class="hint">${esc(b.toegepast)}</p>` :
+          `<div class="btn-rij"><button class="btn btn--klein" type="button" data-ai-toepassen="${i}">${icoon("i-check")} Toepassen</button>
+           <button class="btn btn--licht btn--klein" type="button" data-ai-laat="${i}">Niet doen</button></div>`}` : ""}
+    </div>`).join("") || `<p class="hint">Vraag iets of laat iets aanpassen, bijvoorbeeld: "Zet zaterdag om 19:00 een hammam in het programma", "Voeg zonnebrand toe aan de paklijst" of "Wat moet er nog betaald worden?". Je ziet altijd eerst wat er verandert.</p>`;
+  const html = `
+    <div class="ai-gesprek" id="ai-gesprek" aria-live="polite">${berichten()}</div>
+    <div class="ai-invoer">
+      <label class="sr-only" for="ai-vraag">Je bericht</label>
+      <textarea id="ai-vraag" name="vraag" rows="2" placeholder="Typ je vraag of wijziging…"></textarea>
+      <button class="btn" type="submit" id="ai-stuur" aria-label="Versturen">${icoon("i-right")}</button>
+    </div>
+    <p class="hint ai-privacy">Je vraag en de reisgegevens gaan naar de AI-dienst (Claude van Anthropic).</p>`;
+
+  let bezig = false;
+  const teken = () => {
+    const vak = $("#ai-gesprek");
+    if (!vak) return;
+    vak.innerHTML = berichten() + (bezig ? `<div class="ai-bericht ai-bericht--ai"><p class="ai-denkt">Even denken…</p></div>` : "");
+    vak.scrollTop = vak.scrollHeight;
+    vak.querySelectorAll("[data-ai-toepassen]").forEach((k) => k.addEventListener("click", () => {
+      const b = aiGesprek[+k.dataset.aiToepassen];
+      const gelukt = b.wijzigingen.filter(pasAiWijzigingToe).length;
+      b.toegepast = gelukt === b.wijzigingen.length ? "Toegepast." : `${gelukt} van ${b.wijzigingen.length} toegepast; de rest klopte niet met de gegevens.`;
+      bewaar();
+      teken();
+    }));
+    vak.querySelectorAll("[data-ai-laat]").forEach((k) => k.addEventListener("click", () => {
+      aiGesprek[+k.dataset.aiLaat].toegepast = "Niet toegepast.";
+      teken();
+    }));
+  };
+
+  openDialoog("Praten met AI", html, (f) => {
+    const vraag = f.vraag.value.trim();
+    if (!vraag || bezig) return false;
+    const eerder = aiGesprek.map((b) => ({ rol: b.rol, tekst: b.tekst }));
+    aiGesprek.push({ rol: "ik", tekst: vraag });
+    f.vraag.value = "";
+    bezig = true;
+    teken();
+    Gedeeld.praat({ vraag, gesprek: eerder, gegevens: aiGegevens(), vandaag: vandaag() })
+      .then((a) => aiGesprek.push({ rol: "ai", tekst: a.antwoord || "", wijzigingen: Array.isArray(a.wijzigingen) ? a.wijzigingen : [] }))
+      .catch((e) => aiGesprek.push({ rol: "ai", tekst: `Dat lukte niet: ${e.message}` }))
+      .finally(() => { bezig = false; teken(); });
+    return false;
+  }, (f) => {
+    teken();
+    const vak = $("#ai-vraag", f);
+    vak.focus();
+    vak.addEventListener("keydown", (e) => { if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); f.requestSubmit(); } });
+  });
+}
+
 /* ---------------------------------------------------------------------
    6. DIALOGEN
    --------------------------------------------------------------------- */
@@ -2554,6 +2672,10 @@ async function start() {
 
   document.querySelectorAll(".tab").forEach((t) => t.addEventListener("click", () => gaNaar(t.dataset.scherm)));
   $("#btn-instellingen").addEventListener("click", openInstellingen);
+  if (typeof Gedeeld !== "undefined" && Gedeeld.aan()) {
+    $("#btn-ai").hidden = false;
+    $("#btn-ai").addEventListener("click", openAi);
+  }
   $("#dialoog-sluit").addEventListener("click", sluitDialoog);
   // Klik op de achtergrond sluit het dialoogvenster.
   $("#dialoog").addEventListener("click", (e) => { if (e.target.id === "dialoog") sluitDialoog(); });

@@ -253,8 +253,25 @@ const Gedeeld = (() => {
     return bezig;
   }
 
+  /** Praten met AI: roept de Supabase-functie "praat" aan als ingelogde reiziger. */
+  async function praat(body) {
+    await maakSleutels();
+    const t = await inloggen();
+    const r = await fetch(`${C.url}/functions/v1/praat`, {
+      method: "POST",
+      headers: { apikey: C.sleutel, Authorization: `Bearer ${t}`, "Content-Type": "application/json" },
+      body: JSON.stringify(body)
+    });
+    let j = {};
+    try { j = await r.json(); } catch (e) { /* geen JSON */ }
+    if (r.status === 401) token = null;
+    if (!r.ok) throw new Error(j.fout || (r.status === 404 ? "de functie 'praat' staat nog niet in Supabase" : `fout ${r.status}`));
+    return j;
+  }
+
   return {
     aan,
+    praat,
     /** Na het inloggen: meteen synchroniseren en daarna elke minuut. */
     start() {
       if (!aan()) return;

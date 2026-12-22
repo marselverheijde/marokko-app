@@ -22,6 +22,7 @@ Live vluchtstatus gebruikt **AeroDataBox** (gratis Basic-plan via RapidAPI). Zon
 | `gedeeld.js` | Delen met reisgenoten via Supabase (versleuteld) |
 | `tools/versleutel.mjs` | Script om de gegevens (opnieuw) te versleutelen |
 | `tools/supabase.sql` | Eenmalige opzet van de gedeelde opslag in Supabase |
+| `supabase/functions/praat/index.ts` | Serverfunctie voor *Praten met AI* (roept Claude aan) |
 | `manifest.json` | App-naam, iconen en kleuren voor het beginscherm |
 | `sw.js` | Service worker: app offline openen |
 | `icons/` | App-iconen (180, 192, 512 px) |
@@ -60,6 +61,16 @@ Eenmalig instellen:
 5. **Project Settings → API** (of de knop Connect): kopieer de **Project URL** en de publieke sleutel (anon / publishable) naar `gedeeld.url` en `gedeeld.sleutel` in `config.js`.
 
 Het gratis plan pauzeert een project na een week zonder gebruik; zet het dan in het Supabase-dashboard weer aan. Verander je het reiswachtwoord, dan verandert ook het afgeleide wachtwoord van het account.
+
+## Praten met AI (optioneel)
+
+De knop **AI** rechtsboven (zichtbaar zodra *Delen met reisgenoten* aan staat) opent een chat. Je vraag gaat samen met de reisgegevens naar de Supabase-functie `praat`, die Claude (Anthropic) aanroept. Claude stelt wijzigingen voor (uitjes, programma per dag, to-do's, paklijst, uitgaven, verblijfsgegevens); de app laat ze eerst zien en voert ze pas uit na **Toepassen**.
+
+1. Maak een API-sleutel in de Claude Console (platform.claude.com → API keys) en zet er tegoed op. Kosten zijn per gebruik.
+2. Supabase-dashboard → **Edge Functions** → **Deploy a new function** → **Via Editor**. Naam: `praat`. Plak de inhoud van `supabase/functions/praat/index.ts` en klik **Deploy**.
+3. **Edge Functions → Secrets**: voeg `ANTHROPIC_API_KEY` toe met je sleutel. De sleutel staat dus alleen bij Supabase, nooit in deze (openbare) repo.
+
+Let op: voor deze vragen gaan de reisgegevens leesbaar naar Anthropic.
 
 ## Lokaal testen
 
