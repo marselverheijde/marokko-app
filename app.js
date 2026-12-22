@@ -1743,6 +1743,17 @@ function koppelSpraak(knop, vak, verstuur) {
   });
 }
 
+/** Geschat AI-tegoed: het bedrag uit Instellingen min de kosten die de functie per vraag teruggeeft. */
+function aiSaldo() {
+  const ai = data.reis.ai || { tegoed: 5, besteed: 0 };
+  return (Number(ai.tegoed) || 0) - (Number(ai.besteed) || 0);
+}
+function aiSaldoTekst() {
+  const ai = data.reis.ai || { tegoed: 5, besteed: 0 };
+  const dollar = (x) => `$${(Math.round(x * 100) / 100).toFixed(2).replace(".", ",")}`;
+  return `AI-tegoed: ± ${dollar(aiSaldo())} over (schatting; ${dollar(Number(ai.besteed) || 0)} gebruikt sinds je het instelde).`;
+}
+
 function openAi() {
   const berichten = () => aiGesprek.map((b, i) => `
     <div class="ai-bericht ai-bericht--${b.rol}">
@@ -1763,7 +1774,7 @@ function openAi() {
         <button class="btn" type="submit" id="ai-stuur" aria-label="Versturen">${icoon("i-right")}</button>
       </div>
     </div>
-    <p class="hint ai-privacy">Je vraag en de reisgegevens gaan naar de AI-dienst (Claude van Anthropic).</p>`;
+    <p class="hint ai-privacy"><span id="ai-saldo">${aiSaldoTekst()}</span><br>Je vraag en de reisgegevens gaan naar de AI-dienst (Claude van Anthropic).</p>`;
 
   let bezig = false;
   const teken = () => {
@@ -1793,7 +1804,16 @@ function openAi() {
     bezig = true;
     teken();
     Gedeeld.praat({ vraag, gesprek: eerder, gegevens: aiGegevens(), vandaag: vandaag() })
-      .then((a) => aiGesprek.push({ rol: "ai", tekst: a.antwoord || "", wijzigingen: Array.isArray(a.wijzigingen) ? a.wijzigingen : [] }))
+      .then((a) => {
+        aiGesprek.push({ rol: "ai", tekst: a.antwoord || "", wijzigingen: Array.isArray(a.wijzigingen) ? a.wijzigingen : [] });
+        if (Number.isFinite(a.kosten_usd)) {
+          const ai = data.reis.ai || (data.reis.ai = { tegoed: 5, besteed: 0 });
+          ai.besteed = Math.round(((ai.besteed || 0) + a.kosten_usd) * 10000) / 10000;
+          bewaar({ teken: false });
+          const s = $("#ai-saldo");
+          if (s) s.textContent = aiSaldoTekst();
+        }
+      })
       .catch((e) => aiGesprek.push({ rol: "ai", tekst: `Dat lukte niet: ${e.message}` }))
       .finally(() => { bezig = false; teken(); });
     return false;
@@ -2173,6 +2193,7 @@ function openInstellingen() {
       </div>
       <div class="veld-rij">
         <div class="veld"><label for="s-budget">Budget (€)</label><input id="s-budget" name="budget" inputmode="decimal" value="${esc(r.budget)}"></div>
+        <div class="veld"><label for="s-aitegoed">AI-tegoed ($)</label><input id="s-aitegoed" name="aitegoed" inputmode="decimal" value="${getalFormat.format(Math.round(aiSaldo() * 100) / 100)}"></div>
       </div>
       <div class="veld-rij">
         <div class="veld"><label for="s-lh">Luchthaven terug</label><input id="s-lh" name="luchthaven" value="${esc(r.luchthavenTerug)}"></div>
@@ -2221,6 +2242,9 @@ function openInstellingen() {
     const budget = leesGetal(f.budget.value);
     if (!f.vertrek.value) { toon("Vul een vertrekdatum in."); return false; }
     if (!Number.isFinite(budget) || budget < 0) { toon("Vul een geldig budget in."); return false; }
+    // AI-tegoed: alleen bij een ander bedrag opnieuw beginnen met tellen (bv. na opwaarderen of na kijken in de Claude Console).
+    const aiTegoed = leesGetal(f.aitegoed.value);
+    if (Number.isFinite(aiTegoed) && Math.abs(aiTegoed - aiSaldo()) >= 0.005) data.reis.ai = { tegoed: aiTegoed, besteed: 0 };
     Object.assign(data.reis, {
       titel: f.titel.value.trim() || "Rondreis Marokko",
       reizigers: Math.max(1, parseInt(f.reizigers.value, 10) || 1),

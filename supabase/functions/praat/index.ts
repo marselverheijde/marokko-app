@@ -96,13 +96,17 @@ Deno.serve(async (req) => {
         { type: "text", text: `Vandaag is het ${invoer.vandaag || new Date().toISOString().slice(0, 10)}.\nReisgegevens:\n${gegevens}` },
       ],
       messages: [...eerder, { role: "user", content: vraag }],
-    } as never) as unknown as { stop_reason: string; content: { type: string; text?: string }[] };
+    } as never) as unknown as { stop_reason: string; content: { type: string; text?: string }[]; usage?: { input_tokens?: number; output_tokens?: number } };
+
+    // Kosten van deze vraag in dollars (Claude Opus 5.6: $4 per miljoen invoer-, $20 per miljoen uitvoertokens).
+    const u = antwoord.usage || {};
+    const kosten_usd = ((u.input_tokens || 0) * 4 + (u.output_tokens || 0) * 20) / 1_000_000;
 
     if (antwoord.stop_reason !== "end_turn") {
-      return json({ antwoord: "Dat lukte niet goed. Probeer het anders te formuleren.", wijzigingen: [], reden: antwoord.stop_reason });
+      return json({ antwoord: "Dat lukte niet goed. Probeer het anders te formuleren.", wijzigingen: [], reden: antwoord.stop_reason, kosten_usd });
     }
     const tekst = antwoord.content.filter((b) => b.type === "text").map((b) => b.text).join("");
-    return json(JSON.parse(tekst));
+    return json({ ...JSON.parse(tekst), kosten_usd });
   } catch (e) {
     const status = e instanceof Anthropic.APIError ? e.status ?? 502 : 502;
     return json({ fout: `AI-dienst: ${e instanceof Error ? e.message : String(e)}` }, status === 401 ? 502 : status);
