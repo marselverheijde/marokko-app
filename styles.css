@@ -429,3 +429,19 @@ a.btn { text-decoration: none; }
   .lijst-knop__getal small { font-size: .8rem; }
   .lijst-knop__sub { font-size: .75rem; }
 }
+@media (max-width: 719px) {
+  /* Lijsten op de telefoon: tekst en knoppen half zo groot (wens van Marsel) */
+  #scherm-lijsten .tegel > h2 { font-size: .58rem; margin-bottom: 4px; }
+  #scherm-lijsten .pak-cat { margin-top: 7px; }
+  #scherm-lijsten .pak-cat h3 { font-size: .48rem; margin-bottom: 3px; }
+  #scherm-lijsten .item { grid-template-columns: 22px 1fr 22px; gap: 3px; font-size: .5rem; }
+  #scherm-lijsten .item__tekst { padding: 5px 0; }
+  #scherm-lijsten .vink, #scherm-lijsten .item .icon-btn { width: 22px; height: 22px; min-height: 22px; min-width: 22px; }
+  #scherm-lijsten .vink__box { width: 12px; height: 12px; border-radius: 4px; border-width: 1.5px; }
+  #scherm-lijsten .vink__box svg { width: 8px; height: 8px; }
+  #scherm-lijsten .item .icon-btn svg { width: 11px; height: 11px; }
+  #scherm-lijsten .toevoeg { gap: 4px; margin-top: 6px; }
+  /* Invoervelden blijven 16px: kleiner laat iOS bij het typen inzoomen */
+  #scherm-lijsten .toevoeg .btn { min-height: 22px; padding: 4px 9px; font-size: .5rem; }
+  #scherm-lijsten .toevoeg .btn svg { width: 10px; height: 10px; }
+}
