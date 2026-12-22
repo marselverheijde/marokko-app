@@ -543,6 +543,44 @@ function weerVoorPlek(p) {
   return resultaat;
 }
 
+/* ----- 4a2. Actuele wisselkoers euro → dirham (gratis, geen sleutel) ----- */
+
+const KOERS_CACHE_MS = 6 * 60 * 60 * 1000; // hooguit 4 keer per dag
+const KOERS_BRONNEN = [
+  { naam: "ExchangeRate-API", url: "https://open.er-api.com/v6/latest/EUR",
+    lees: (j) => j && j.result === "success" && j.rates && j.rates.MAD },
+  { naam: "currency-api", url: "https://cdn.jsdelivr.net/npm/@fawazahmed0/currency-api@latest/v1/currencies/eur.min.json",
+    lees: (j) => j && j.eur && j.eur.mad }
+];
+
+async function haalKoersOp(forceer = false) {
+  const vorige = cache.koers;
+  if (!forceer && vorige && Date.now() - vorige.tijd < KOERS_CACHE_MS) return;
+  for (const bron of KOERS_BRONNEN) {
+    try {
+      const antwoord = await fetch(bron.url, { cache: "no-store" });
+      if (!antwoord.ok) continue;
+      const koers = Number(bron.lees(await antwoord.json()));
+      if (!Number.isFinite(koers) || koers < 5 || koers > 20) continue; // onzinwaarde negeren
+      cache.koers = { tijd: Date.now(), waarde: Math.round(koers * 1000) / 1000, bron: bron.naam };
+      bewaarCache();
+      if (Math.abs((Number(data.reis.koers) || 0) - cache.koers.waarde) >= 0.0005) {
+        data.reis.koers = cache.koers.waarde;
+        bewaar(); // tekent ook opnieuw
+      }
+      return;
+    } catch (e) { /* volgende bron */ }
+  }
+}
+
+/** Waar de koers vandaan komt, voor onder het bedrag. */
+function koersUitleg() {
+  const k = cache.koers;
+  if (!k) return "Wordt automatisch opgehaald zodra er internet is.";
+  const d = new Date(k.tijd);
+  return `Automatisch bijgewerkt ${dagDatum(naarIso(d))} ${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")} (${esc(k.bron)}). Uitgaven in dirham worden met deze koers omgerekend.`;
+}
+
 /* ----- 4b. Vluchtstatus via AeroDataBox (RapidAPI) ----- */
 
 const STATUS_NL = {
@@ -1410,11 +1448,8 @@ function tekenBudget() {
             <span class="cat-rij__bedrag">${euro(c.bedrag)}</span>
             <div class="balk" role="img" aria-label="${c.naam}: ${euro(c.bedrag)}"><span style="width:${Math.round((c.bedrag / max) * 100)}%;background:${c.kleur}"></span></div>
           </div>`).join("")}
-        <div class="veld" style="margin-top:16px">
-          <label for="koers">Wisselkoers (MAD per euro)</label>
-          <input id="koers" inputmode="decimal" value="${getalFormat.format(data.reis.koers)}">
-          <span class="hint">Pas aan naar de koers die je bank of het wisselkantoor geeft.</span>
-        </div>
+        <p class="koers-regel"><strong>Koers: 1 € = ${getalFormat.format(data.reis.koers)} MAD</strong><br>
+          <span class="hint">${koersUitleg()}</span></p>
       </article>
 
       <article class="tegel tegel--vol">
@@ -1461,14 +1496,6 @@ function tekenBudget() {
     bewaar();
     toon("Uitgave toegevoegd.");
     $("#u-bedrag").focus();
-  });
-
-  $("#koers", el).addEventListener("change", (e) => {
-    const k = leesGetal(e.target.value);
-    if (!Number.isFinite(k) || k <= 0) { toon("Vul een geldige koers in."); return; }
-    data.reis.koers = k;
-    bewaar();
-    toon("Wisselkoers opgeslagen.");
   });
 
   el.querySelectorAll("[data-betaald]").forEach((knop) => knop.addEventListener("click", () => {
@@ -1924,7 +1951,6 @@ function openInstellingen() {
       </div>
       <div class="veld-rij">
         <div class="veld"><label for="s-budget">Budget (€)</label><input id="s-budget" name="budget" inputmode="decimal" value="${esc(r.budget)}"></div>
-        <div class="veld"><label for="s-koers">Koers (MAD/€)</label><input id="s-koers" name="koers" inputmode="decimal" value="${getalFormat.format(r.koers)}"></div>
       </div>
       <div class="veld-rij">
         <div class="veld"><label for="s-lh">Luchthaven terug</label><input id="s-lh" name="luchthaven" value="${esc(r.luchthavenTerug)}"></div>
@@ -1965,14 +1991,13 @@ function openInstellingen() {
     <p class="hint">Live vluchtstatus: ${vluchtApiActief() ? "aan" : "uit (vul een sleutel in config.js in)"}${CONFIG.testDatum ? ` · testdatum ${esc(CONFIG.testDatum)}` : ""}</p>`;
 
   openDialoog("Instellingen", html, (f) => {
-    const budget = leesGetal(f.budget.value), koers = leesGetal(f.koers.value);
+    const budget = leesGetal(f.budget.value);
     if (!f.vertrek.value) { toon("Vul een vertrekdatum in."); return false; }
     if (!Number.isFinite(budget) || budget < 0) { toon("Vul een geldig budget in."); return false; }
-    if (!Number.isFinite(koers) || koers <= 0) { toon("Vul een geldige koers in."); return false; }
     Object.assign(data.reis, {
       titel: f.titel.value.trim() || "Rondreis Marokko",
       reizigers: Math.max(1, parseInt(f.reizigers.value, 10) || 1),
-      vertrek: f.vertrek.value, budget, koers,
+      vertrek: f.vertrek.value, budget,
       luchthavenTerug: f.luchthaven.value.trim(), reistijdNaarLuchthaven: f.lhtijd.value.trim()
     });
     data.vluchten.forEach((v, i) => {
@@ -2450,13 +2475,14 @@ async function start() {
 
   haalWeerOp();
   haalVluchtenOp();
+  haalKoersOp();
   controleerInchecken();
 
   // Bij terugkeren naar de app (bv. na een dag) alles bijwerken.
   document.addEventListener("visibilitychange", () => {
-    if (document.visibilityState === "visible") { tekenActiefScherm(); haalWeerOp(); haalVluchtenOp(); controleerInchecken(); }
+    if (document.visibilityState === "visible") { tekenActiefScherm(); haalWeerOp(); haalVluchtenOp(); haalKoersOp(); controleerInchecken(); }
   });
-  window.addEventListener("online", () => { haalWeerOp(); haalVluchtenOp(); });
+  window.addEventListener("online", () => { haalWeerOp(); haalVluchtenOp(); haalKoersOp(); });
 }
 
 start();

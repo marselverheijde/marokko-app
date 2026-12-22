@@ -10,7 +10,7 @@
    Verhoog VERSIE als je bestanden wijzigt, dan wordt de oude cache gewist.
    ===================================================================== */
 
-const VERSIE = "marokko-v23";
+const VERSIE = "marokko-v24";
 const APP_CACHE = `${VERSIE}-app`;
 const TEGEL_CACHE = `${VERSIE}-tegels`;
 const MAX_TEGELS = 400;
@@ -67,7 +67,7 @@ self.addEventListener("fetch", (event) => {
   const url = new URL(req.url);
 
   // API's: niet cachen in de service worker.
-  if (/open-meteo\.com|rapidapi\.com|nominatim\.openstreetmap\.org|project-osrm\.org/.test(url.hostname)) return;
+  if (/open-meteo\.com|rapidapi\.com|nominatim\.openstreetmap\.org|project-osrm\.org|er-api\.com|jsdelivr\.net/.test(url.hostname)) return;
 
   // Kaarttegels: cache-first.
   if (url.hostname.endsWith("basemaps.cartocdn.com") || url.hostname.endsWith("tile.openstreetmap.org")) {

@@ -445,3 +445,5 @@ a.btn { text-decoration: none; }
   #scherm-lijsten .toevoeg .btn { min-height: 22px; padding: 4px 9px; font-size: .5rem; }
   #scherm-lijsten .toevoeg .btn svg { width: 10px; height: 10px; }
 }
+
+.koers-regel { margin: 16px 0 0; font-size: .9rem; }
