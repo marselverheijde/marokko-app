@@ -2046,6 +2046,7 @@ function openInstellingen() {
       <h3>Face ID</h3>
       <p class="hint" id="s-faceid-uitleg"></p>
       <button class="btn btn--licht btn--klein" type="button" id="s-faceid"></button>
+      <p class="hint" id="s-faceid-status" role="status" aria-live="polite" style="margin-top:8px;font-weight:600"></p>
     </div>
     <div class="sectie">
       <h3>Uitloggen</h3>
@@ -2249,7 +2250,7 @@ function inlogScherm() {
           open(await ontgrendelMetFaceId(fid));
         } catch (err) {
           if (err && err.name !== "NotAllowedError" && err.name !== "AbortError") {
-            fout.textContent = "Face ID lukte niet. Probeer het opnieuw of gebruik het wachtwoord.";
+            fout.textContent = `Face ID lukte niet (${err.name || "fout"}). Probeer het opnieuw of gebruik het wachtwoord.`;
           }
         } finally {
           faceKnop.disabled = false;
@@ -2372,9 +2373,23 @@ async function ontgrendelMetFaceId(fid) {
   return JSON.parse(bewaard);
 }
 
-/** Zet Face ID aan (vanuit een tik op een knop). */
+// Safari staat Face ID (WebAuthn) alleen toe direct na een tik. Geeft iOS het geheim
+// niet meteen bij het maken van de passkey, dan is een tweede tik nodig.
+let faceIdHalverwege = null; // { credId, zout } na stap 1
+
+/**
+ * Zet Face ID aan (vanuit een tik op een knop).
+ * Geeft "klaar", of "bevestigen" als er nog één tik met Face ID nodig is.
+ */
 async function zetFaceIdAan() {
   if (!kluisSleutelSessie) throw new Error("Log eerst opnieuw in met het wachtwoord.");
+  if (faceIdHalverwege) {
+    const { credId, zout } = faceIdHalverwege;
+    const prf = await vraagPrf(credId, zout);
+    faceIdHalverwege = null;
+    await rondFaceIdAf(credId, zout, prf);
+    return "klaar";
+  }
   const zout = willekeurig(32);
   const passkey = await navigator.credentials.create({ publicKey: {
     rp: { name: "Marokko-reisapp", id: location.hostname },
@@ -2386,12 +2401,18 @@ async function zetFaceIdAan() {
     extensions: { prf: { eval: { first: zout } } }
   } });
   const ext = passkey.getClientExtensionResults().prf || {};
-  if (!ext.enabled && !(ext.results && ext.results.first)) throw new Error("geen-prf");
+  if (ext.enabled === false) throw new Error("geen-prf");
   const credId = naarB64(passkey.rawId);
-  // iOS geeft het geheim vaak pas bij het eerste gebruik: dan nog één keer Face ID.
-  const prf = ext.results && ext.results.first ? new Uint8Array(ext.results.first) : await vraagPrf(credId, naarB64(zout));
-  const prfSleutel = await sleutelUitPrf(prf);
+  if (ext.results && ext.results.first) {
+    await rondFaceIdAf(credId, naarB64(zout), new Uint8Array(ext.results.first));
+    return "klaar";
+  }
+  faceIdHalverwege = { credId, zout: naarB64(zout) };
+  return "bevestigen";
+}
 
+async function rondFaceIdAf(credId, zout, prf) {
+  const prfSleutel = await sleutelUitPrf(prf);
   const ruw = willekeurig(32);
   const apparaat = await crypto.subtle.importKey("raw", ruw, "AES-GCM", false, ["encrypt", "decrypt"]);
   const kluisJwk = await crypto.subtle.exportKey("jwk", kluisSleutelSessie);
@@ -2400,7 +2421,7 @@ async function zetFaceIdAan() {
   const wachtwoordSleutel = await crypto.subtle.importKey("jwk", wachtwoordJwk, { name: "AES-GCM" }, false, ["encrypt", "decrypt"]);
 
   opslag.schrijf(FACEID_OPSLAG, JSON.stringify({
-    credId, zout: naarB64(zout), kluisZout: kluisZoutSessie,
+    credId, zout, kluisZout: kluisZoutSessie,
     viaFaceId: await versleutelBytes(prfSleutel, ruw),
     viaWachtwoord: await versleutelBytes(wachtwoordSleutel, ruw),
     kluisSleutel: await versleutelBytes(apparaat, new TextEncoder().encode(JSON.stringify(kluisJwk)))
@@ -2433,19 +2454,32 @@ async function toonFaceIdInstelling() {
     const aan = !!faceIdGegevens();
     uitleg.textContent = aan ?
       "Aan. De app vraagt Face ID bij het openen; de reisgegevens staan versleuteld op dit toestel. Het wachtwoord werkt altijd als reserve." :
+      faceIdHalverwege ? "Passkey is gemaakt. Tik nog één keer om Face ID te bevestigen." :
       "Ontgrendel de app voortaan met Face ID. De reisgegevens op dit toestel worden dan versleuteld. Vereist iOS 18 of nieuwer.";
-    knop.textContent = aan ? "Face ID uitzetten" : "Face ID aanzetten";
+    knop.textContent = aan ? "Face ID uitzetten" : faceIdHalverwege ? "Bevestig met Face ID" : "Face ID aanzetten";
+    knop.className = `btn btn--klein ${faceIdHalverwege && !aan ? "btn--blauw" : "btn--licht"}`;
   };
   teken();
   sectie.hidden = false;
+  const status = $("#s-faceid-status");
+  // Meldingen hier in het venster zelf: een toast valt achter het geopende venster.
+  const meld = (tekst) => { status.textContent = tekst; toon(tekst); };
   knop.onclick = async () => {
     knop.disabled = true;
+    status.textContent = "Even wachten op Face ID…";
     try {
-      if (faceIdGegevens()) { await zetFaceIdUit(); toon("Face ID staat uit."); }
-      else { await zetFaceIdAan(); toon("Face ID staat aan. Vanaf nu ontgrendel je de app met Face ID."); }
+      if (faceIdGegevens()) { await zetFaceIdUit(); meld("Face ID staat uit."); }
+      else {
+        const stap = await zetFaceIdAan();
+        meld(stap === "klaar" ? "Face ID staat aan. Vanaf nu ontgrendel je de app met Face ID." : "Bijna klaar: tik op Bevestig met Face ID.");
+      }
     } catch (e) {
-      toon(e.message === "geen-prf" ? "Dit toestel of deze browser ondersteunt dit nog niet (iOS 18 of nieuwer nodig)." :
-        e.name === "NotAllowedError" ? "Face ID is geannuleerd." : e.message.startsWith("Log eerst") ? e.message : "Face ID aanzetten lukte niet.");
+      console.warn("Face ID:", e);
+      const naam = (e && e.name) || "fout";
+      meld(e.message === "geen-prf" ? "Dit toestel of deze browser ondersteunt dit nog niet (iOS 18 of nieuwer nodig)." :
+        e.message && e.message.startsWith("Log eerst") ? e.message :
+        naam === "NotAllowedError" ? "Face ID is geannuleerd of niet toegestaan (NotAllowedError). Probeer het nog een keer." :
+        `Face ID aanzetten lukte niet (${naam}: ${e.message || ""}).`);
     } finally {
       knop.disabled = false;
       teken();
