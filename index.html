@@ -73,6 +73,8 @@
 
   <main id="main" tabindex="-1">
     <section class="screen" id="scherm-overzicht" aria-labelledby="tab-overzicht"></section>
+    <section class="screen" id="scherm-tijdbalk" aria-labelledby="tab-tijdbalk" hidden></section>
+    <section class="screen" id="scherm-programma" aria-labelledby="tab-programma" hidden></section>
     <section class="screen" id="scherm-budget" aria-labelledby="tab-budget" hidden></section>
     <section class="screen" id="scherm-lijsten" aria-label="Lijsten" hidden></section>
   </main>
@@ -80,7 +82,13 @@
   <!-- Vaste tabbalk onderaan -->
   <nav class="tabbar" aria-label="Hoofdmenu">
     <button class="tab" id="tab-overzicht" data-scherm="overzicht" type="button" aria-current="page">
-      <svg aria-hidden="true"><use href="#i-grid"/></svg><span>Overzicht</span>
+      <svg aria-hidden="true"><use href="#i-map"/></svg><span>Overzicht</span>
+    </button>
+    <button class="tab" id="tab-tijdbalk" data-scherm="tijdbalk" type="button">
+      <svg aria-hidden="true"><use href="#i-grid"/></svg><span>Tijdbalk</span>
+    </button>
+    <button class="tab" id="tab-programma" data-scherm="programma" type="button">
+      <svg aria-hidden="true"><use href="#i-star"/></svg><span>Programma</span>
     </button>
     <button class="tab" id="tab-budget" data-scherm="budget" type="button">
       <svg aria-hidden="true"><use href="#i-wallet"/></svg><span>Budget</span>

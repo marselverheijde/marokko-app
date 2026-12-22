@@ -277,13 +277,13 @@ dialog form { padding: 18px; }
 /* ---------- Tabbalk ---------- */
 .tabbar {
   position: fixed; left: 0; right: 0; bottom: 0; z-index: 50;
-  display: grid; grid-template-columns: repeat(4, 1fr);
-  padding: 6px 8px calc(6px + var(--safe-b));
+  display: grid; grid-template-columns: repeat(6, 1fr);
+  padding: 6px 4px calc(6px + var(--safe-b));
   background: rgba(255,255,255,.94); backdrop-filter: blur(12px); -webkit-backdrop-filter: blur(12px);
   border-top: 1px solid var(--lijn);
 }
 @media (min-width: 720px) {
-  .tabbar { left: 50%; transform: translateX(-50%); bottom: 16px; width: 600px; border-radius: 999px; border: 1px solid var(--lijn); padding: 6px; box-shadow: 0 8px 30px rgba(0,0,0,.08); }
+  .tabbar { left: 50%; transform: translateX(-50%); bottom: 16px; width: 780px; border-radius: 999px; border: 1px solid var(--lijn); padding: 6px; box-shadow: 0 8px 30px rgba(0,0,0,.08); }
 }
 .tab {
   min-height: 56px; border: 0; background: none; cursor: pointer; border-radius: 18px;
@@ -532,3 +532,10 @@ a.btn { text-decoration: none; }
 .ai-mic--aan { background: #D2603A; color: #fff; border-color: #D2603A; animation: ai-puls 1.2s ease-in-out infinite; }
 @keyframes ai-puls { 50% { box-shadow: 0 0 0 6px rgba(210,96,58,.25); } }
 @media (prefers-reduced-motion: reduce) { .ai-mic--aan { animation: none; } }
+
+/* Zes menuknoppen op de telefoon: compacter */
+@media (max-width: 599px) {
+  .tab { min-height: 52px; padding: 0 2px; border-radius: 14px; }
+  .tab span { font-size: .62rem; letter-spacing: -.01em; }
+  .tab svg { width: 20px; height: 20px; }
+}

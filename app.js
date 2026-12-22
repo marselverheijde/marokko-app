@@ -802,7 +802,26 @@ let actiefScherm = "overzicht";
 function tekenActiefScherm() {
   if (!data) return;
   $("#topbar-title").textContent = data.reis.titel || "Marokko";
-  ({ overzicht: tekenOverzicht, budget: tekenBudget, lijsten: tekenLijsten })[actiefScherm]();
+  ({ overzicht: tekenOverzicht, tijdbalk: tekenTijdbalkScherm, programma: tekenProgrammaScherm, budget: tekenBudget, lijsten: tekenLijsten })[actiefScherm]();
+}
+
+/* ===== Tijdbalk en Programma: elk een eigen scherm ===== */
+function tekenTijdbalkScherm() {
+  const el = $("#scherm-tijdbalk");
+  $("#topbar-kicker").textContent = "Tijdbalk · tik op een dag voor het programma";
+  el.innerHTML = `<h2 class="sr-only">Tijdbalk</h2><div class="bento">${tegelTijdbalk()}</div>`;
+  el.querySelectorAll("[data-tb-dag]").forEach((rij) => {
+    const open = () => { programmaDag = rij.dataset.tbDag; gaNaar("programma"); };
+    rij.addEventListener("click", open);
+    rij.addEventListener("keydown", (e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); open(); } });
+  });
+}
+
+function tekenProgrammaScherm() {
+  const el = $("#scherm-programma");
+  $("#topbar-kicker").textContent = "Programma per dag";
+  el.innerHTML = `<h2 class="sr-only">Programma</h2><div class="bento"><div id="tegel-programma"></div></div>`;
+  hertekenProgramma(el, null, false, false);
 }
 
 /* ===== 5a. OVERZICHT ===== */
@@ -818,20 +837,10 @@ function tekenOverzicht() {
     <div class="bento">
       ${tegelVluchten()}
       ${tegelKaart(fase, vandaagIso)}
-      ${tegelTijdbalk()}
-      ${tegelProgramma()}
     </div>`;
 
   el.querySelectorAll("[data-ga-naar]").forEach((knop) =>
     knop.addEventListener("click", () => gaNaar(knop.dataset.gaNaar)));
-  koppelProgramma(el);
-  // Tik op een dag in de tijdbalk: die dag openen in de programmategel.
-  el.querySelectorAll("[data-tb-dag]").forEach((rij) => {
-    const open = () => { programmaDag = rij.dataset.tbDag; hertekenProgramma(el, null, true); };
-    rij.addEventListener("click", open);
-    rij.addEventListener("keydown", (e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); open(); } });
-  });
-  el.querySelectorAll("[data-prog-notitie]").forEach((k) => k.addEventListener("click", () => bewerkDag(k.dataset.progNotitie)));
   const nieuwePlek = $("#btn-plek-nieuw", el);
   if (nieuwePlek) nieuwePlek.addEventListener("click", () => bewerkPlek(null));
   const vernieuw = $("#btn-vernieuw-vlucht", el);
@@ -948,7 +957,7 @@ function tegelProgramma() {
 }
 
 /** Tekent alleen de programmategel opnieuw (de kaart blijft staan). */
-function hertekenProgramma(el, focusOp, scroll = false) {
+function hertekenProgramma(el, focusOp, scroll = false, metFocus = true) {
   $("#tegel-programma", el).outerHTML = tegelProgramma();
   const nieuw = $("#tegel-programma", el);
   koppelProgramma(el);
@@ -956,7 +965,7 @@ function hertekenProgramma(el, focusOp, scroll = false) {
   nieuw.querySelectorAll("[data-prog-notitie]").forEach((k) => k.addEventListener("click", () => bewerkDag(k.dataset.progNotitie)));
   if (scroll) nieuw.scrollIntoView({ behavior: "smooth", block: "start" });
   const focus = (focusOp && nieuw.querySelector(focusOp)) || nieuw.querySelector("[data-prog]:not([disabled])");
-  if (focus) focus.focus({ preventScroll: scroll });
+  if (focus && metFocus) focus.focus({ preventScroll: scroll });
 }
 
 /** Knoppen van de programmategel: alleen de tegel opnieuw tekenen (de kaart blijft staan). */
@@ -1378,23 +1387,6 @@ function tekenBudget() {
   el.innerHTML = `
     <h2 class="sr-only">Budget</h2>
     <div class="bento">
-      <article class="tegel tegel--terracotta tegel--breed">
-        <p class="tegel__label">Resterend</p>
-        <p class="tegel__groot" style="font-size:2.6rem">${euro(over)}</p>
-        <p class="tegel__sub">${euro(besteed)} uitgegeven of geboekt van ${euro(budget)} · ${procent}%</p>
-        <div class="balk" aria-hidden="true"><span style="width:${procent}%"></span></div>
-      </article>
-      <article class="tegel tegel--saffraan">
-        <p class="tegel__label">Nog te betalen</p>
-        <p class="tegel__middel">${euro(totaalOpen(), true)}</p>
-        <p class="tegel__sub">${data.uitgaven.filter((u) => !u.betaald).length} posten open</p>
-      </article>
-      <article class="tegel tegel--mint">
-        <p class="tegel__label">Per persoon</p>
-        <p class="tegel__middel">${euro(besteed / personen)}</p>
-        <p class="tegel__sub">${personen} reiziger${personen === 1 ? "" : "s"} · al betaald ${euro(besteed - totaalOpen())}</p>
-      </article>
-
       <article class="tegel tegel--breed">
         <h2>Uitgave toevoegen</h2>
         <form id="form-uitgave" novalidate>
@@ -1430,6 +1422,23 @@ function tekenBudget() {
           <button class="btn" type="submit">${icoon("i-plus")} Toevoegen</button>
         </form>
       </article>
+      <article class="tegel tegel--terracotta tegel--breed">
+        <p class="tegel__label">Resterend</p>
+        <p class="tegel__groot" style="font-size:2.6rem">${euro(over)}</p>
+        <p class="tegel__sub">${euro(besteed)} uitgegeven of geboekt van ${euro(budget)} · ${procent}%</p>
+        <div class="balk" aria-hidden="true"><span style="width:${procent}%"></span></div>
+      </article>
+      <article class="tegel tegel--saffraan">
+        <p class="tegel__label">Nog te betalen</p>
+        <p class="tegel__middel">${euro(totaalOpen(), true)}</p>
+        <p class="tegel__sub">${data.uitgaven.filter((u) => !u.betaald).length} posten open</p>
+      </article>
+      <article class="tegel tegel--mint">
+        <p class="tegel__label">Per persoon</p>
+        <p class="tegel__middel">${euro(besteed / personen)}</p>
+        <p class="tegel__sub">${personen} reiziger${personen === 1 ? "" : "s"} · al betaald ${euro(besteed - totaalOpen())}</p>
+      </article>
+
 
       <article class="tegel tegel--breed">
         <h2>Per categorie</h2>
@@ -2722,7 +2731,7 @@ async function start() {
   if (!opslag.lees(OPSLAG_SLEUTEL)) bewaar({ teken: false });
 
   const vanHash = location.hash.replace("#", "");
-  gaNaar(["overzicht", "budget", "lijsten", "todos", "paklijst"].includes(vanHash) ? vanHash : "overzicht");
+  gaNaar(["overzicht", "tijdbalk", "programma", "budget", "lijsten", "todos", "paklijst"].includes(vanHash) ? vanHash : "overzicht");
 
   haalWeerOp();
   haalVluchtenOp();
