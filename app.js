@@ -819,11 +819,7 @@ function tekenOverzicht() {
       ${tegelVluchten()}
       ${tegelKaart(fase, vandaagIso)}
       ${tegelTijdbalk()}
-      ${tegelAftellen(fase, vandaagIso)}
       ${tegelProgramma()}
-      ${tegelBudgetKort()}
-      ${tegelVoortgang("To-do's", data.todos, "tegel--wit", "lijsten")}
-      ${tegelVoortgang("Paklijst", data.paklijst, "tegel--donker", "lijsten")}
     </div>`;
 
   el.querySelectorAll("[data-ga-naar]").forEach((knop) =>
@@ -835,14 +831,11 @@ function tekenOverzicht() {
   const vernieuw = $("#btn-vernieuw-vlucht", el);
   if (vernieuw) vernieuw.addEventListener("click", () => { toon("Vluchtstatus wordt vernieuwd…"); haalVluchtenOp(true); });
   const meldingen = $("#btn-meldingen", el);
-  if (meldingen) meldingen.addEventListener("click", async () => {
-    try {
-      const keuze = await Notification.requestPermission();
-      toon(keuze === "granted" ? "Meldingen staan aan." : "Meldingen zijn niet toegestaan.");
-    } catch (e) {
-      toon("Meldingen werken hier niet. Zet de app eerst op je beginscherm.");
-    }
-    tekenOverzicht();
+  if (meldingen) meldingen.addEventListener("click", vraagMeldingen);
+  el.querySelectorAll("[data-vlucht]").forEach((rij) => {
+    const open = (e) => { if (!e.target.closest("a, button")) toonVlucht(rij); };
+    rij.addEventListener("click", open);
+    rij.addEventListener("keydown", (e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); toonVlucht(rij); } });
   });
   el.querySelectorAll("[data-plek-detail]").forEach((knop) =>
     knop.addEventListener("click", () => openPlekDetails(knop.dataset.plekDetail)));
@@ -863,37 +856,8 @@ function tegelKaart() {
     <article class="tegel tegel--vol tegel--kaart" aria-label="Kaart van de reis">
       <div class="kaart kaart--groot" id="kaart-overzicht" role="region" aria-label="Kaart; tik op een pin voor details"></div>
       <p class="hint" id="kaart-overzicht-hint" aria-live="polite" style="margin:6px 4px 0"></p>
-      <p class="hint" style="margin:6px 4px 8px">Tik op een plek voor verblijf, bevestiging, uitjes en kosten. Onder elke pin staat het weer (min–max): de verwachting zodra die er is (16 dagen vooruit), daarvoor in lichtere stijl het weer van dezelfde dagen vorig jaar. Bron: Open-Meteo.</p>
       <div class="plek-chips">${knoppen}
         <button class="plek-chip plek-chip--nieuw" type="button" id="btn-plek-nieuw">${icoon("i-plus")}<span>Plek toevoegen</span></button></div>
-    </article>`;
-}
-
-function tegelAftellen(fase, vandaagIso) {
-  if (fase === "voor") {
-    const n = dagenTussen(vandaagIso, data.reis.vertrek);
-    return `
-      <article class="tegel tegel--saffraan tegel--breed" aria-label="Aftellen">
-        <p class="tegel__label">Nog</p>
-        <p class="tegel__groot">${n}<span class="tegel__middel"> ${n === 1 ? "dag" : "dagen"}</span></p>
-        <p class="tegel__sub">tot vertrek op ${dagDatum(data.reis.vertrek)}</p>
-      </article>`;
-  }
-  if (fase === "tijdens") {
-    const dag = dagenTussen(data.reis.vertrek, vandaagIso) + 1;
-    const totaal = dagenTussen(data.reis.vertrek, data.reis.terug) + 1;
-    return `
-      <article class="tegel tegel--saffraan tegel--breed" aria-label="Reisdag">
-        <p class="tegel__label">Onderweg</p>
-        <p class="tegel__groot">Dag ${dag}<span class="tegel__middel"> van ${totaal}</span></p>
-        <div class="balk" aria-hidden="true"><span style="width:${Math.round((dag / totaal) * 100)}%"></span></div>
-      </article>`;
-  }
-  return `
-    <article class="tegel tegel--saffraan tegel--breed" aria-label="Reis voorbij">
-      <p class="tegel__label">Welkom thuis</p>
-      <p class="tegel__middel">De reis is voorbij</p>
-      <p class="tegel__sub">Terug sinds ${dagDatum(data.reis.terug)}. Bekijk je uitgaven bij Budget.</p>
     </article>`;
 }
 
@@ -1019,6 +983,32 @@ function incheckHtml(v) {
     `<span class="vlucht__notitie">Online inchecken vanaf ${wanneer}</span>`;
 }
 
+async function vraagMeldingen() {
+  try {
+    const keuze = await Notification.requestPermission();
+    toon(keuze === "granted" ? "Meldingen staan aan." : "Meldingen zijn niet toegestaan.");
+  } catch (e) {
+    toon("Meldingen werken hier niet. Zet de app eerst op je beginscherm.");
+  }
+  sluitDialoog();
+  tekenOverzicht();
+}
+
+/** Venster met alle gegevens van één vlucht (op de telefoon staat in de tegel alleen de kern). */
+function toonVlucht(rij) {
+  const kopie = rij.cloneNode(true);
+  ["role", "tabindex", "data-vlucht", "aria-label"].forEach((a) => kopie.removeAttribute(a));
+  const meldKnop = $("#btn-meldingen");
+  const v = data.vluchten.find((x) => String(x.id) === rij.dataset.vlucht);
+  const html = `
+    <div class="tegel tegel--blauw vlucht-detail">${kopie.outerHTML}</div>
+    ${meldKnop ? `<div class="btn-rij" style="margin-top:12px"><button class="btn btn--klein" type="button" id="d-meldingen">${meldKnop.textContent}</button></div>` : ""}`;
+  openDialoog(v && v.nummer ? `Vlucht ${v.nummer}` : "Vlucht", html, () => true, (f) => {
+    const k = $("#d-meldingen", f);
+    if (k) k.addEventListener("click", vraagMeldingen);
+  });
+}
+
 function tegelVluchten() {
   const rijen = data.vluchten.map((v) => {
     const live = liveVlucht(v);
@@ -1037,7 +1027,7 @@ function tegelVluchten() {
       status = `<span>${esc(vluchtMelding[v.id])}</span>`;
     }
     return `
-      <div class="vlucht">
+      <div class="vlucht" role="button" tabindex="0" data-vlucht="${esc(v.id)}" aria-label="Vlucht ${esc(v.nummer || "")} ${esc(v.van || "")} naar ${esc(v.naar || "")}: details">
         <div>
           <div class="vlucht__code">${esc(v.van || "???")}</div>
           <div class="vlucht__tijd">${esc(vertrek)}</div>
@@ -1066,34 +1056,6 @@ function tegelVluchten() {
       ${rijen ? `<div class="vluchten">${rijen}</div>` : `<p>Nog geen vluchten. Voeg ze toe bij Instellingen.</p>`}
       ${"Notification" in window && Notification.permission === "default" ?
         `<button class="btn btn--licht btn--klein" type="button" id="btn-meldingen" style="margin-top:10px">Meldingen aanzetten (inchecken${vluchtApiActief() ? ", vertraging" : ""})</button>` : ""}
-    </article>`;
-}
-
-function tegelBudgetKort() {
-  const besteed = totaalBesteed();
-  const budget = Number(data.reis.budget) || 0;
-  const procent = budget ? Math.min(100, Math.round((besteed / budget) * 100)) : 0;
-  return `
-    <article class="tegel tegel--terracotta tegel--breed" aria-label="Budget">
-      <p class="tegel__label">${icoon("i-wallet")} Budget</p>
-      <p class="tegel__middel">${euro(budget - besteed)} <span style="font-size:1rem;font-weight:500">over</span></p>
-      <p class="tegel__sub">${euro(besteed)} uitgegeven of geboekt van ${euro(budget)} (${procent}%)</p>
-      <div class="balk" aria-hidden="true"><span style="width:${procent}%"></span></div>
-      <p class="tegel__sub"><strong>${euro(totaalOpen())}</strong> nog te betalen</p>
-      <div class="btn-rij"><button class="btn btn--licht btn--klein" type="button" data-ga-naar="budget">${icoon("i-plus")} Uitgave</button></div>
-    </article>`;
-}
-
-function tegelVoortgang(titel, lijst, klasse, doel) {
-  const v = voortgang(lijst);
-  return `
-    <article class="tegel ${klasse}" aria-label="${titel}">
-      <p class="tegel__label">${icoon("i-list")} ${titel}</p>
-      <p class="tegel__groot">${v.procent}<span class="tegel__middel">%</span></p>
-      <p class="tegel__sub">${v.klaar} van ${v.totaal} klaar</p>
-      <div class="balk" aria-hidden="true" ${klasse === "tegel--donker" ? 'style="background:rgba(255,255,255,.25)"' : ""}>
-        <span style="width:${v.procent}%;${klasse === "tegel--donker" ? "background:#F4C430" : ""}"></span></div>
-      <div class="btn-rij"><button class="btn ${klasse === "tegel--donker" ? "btn--licht" : ""} btn--klein" type="button" data-ga-naar="${doel}">Open</button></div>
     </article>`;
 }
 
@@ -1345,20 +1307,21 @@ function tekenKaart(nuPlek, houderId = "kaart", hintId = "kaart-hint") {
       })
     }).addTo(laag).on("click", () => openPlekDetails(p.id));
 
-    // Weer onder de pin: icoon en min–max. Overlappende plekken stapelen hun labels.
+    // Label onder de pin: nummer, naam en (als bekend) het weer met min–max. Overlappende plekken stapelen hun labels.
     const w = weerOpKaart(p);
-    if (w) {
-      const wi = weerInfo(w.code);
-      const uitleg = `${p.naam}, ${kortDatum(p.van)}: ${wi.label}, ${w.min}–${w.max}° (${w.bron === "verwachting" ? "verwachting" : "zelfde dagen vorig jaar"})`;
-      L.marker([+p.lat, +p.lon], {
-        title: uitleg, alt: uitleg, keyboard: false,
-        icon: L.divIcon({
-          className: "kaart-weer-icon",
-          html: `<div class="kaart-weer ${w.bron === "verwachting" ? "" : "kaart-weer--indicatie"}"><b style="background:${kleur};color:${tekstKleur(kleur)}">${i + 1}</b>${icoon(wi.icoon)}<span>${w.min}–${w.max}°</span></div>`,
-          iconSize: [82, 24], iconAnchor: [41 - overlap * 38, -6 - overlap * 26]
-        })
-      }).addTo(laag).on("click", () => openPlekDetails(p.id));
-    }
+    const wi = w ? weerInfo(w.code) : null;
+    // Ligt er een andere plek vlak onder deze (bv. Skoura boven Ouarzazate)? Dan het label boven de pin.
+    const erboven = overlap === 0 && data.plekken.some((q) => q !== p && Number.isFinite(+q.lat) &&
+      +p.lat - +q.lat > 0.05 && +p.lat - +q.lat < 0.6 && Math.abs(+q.lon - +p.lon) < 0.6);
+    const uitleg = w ? `${p.naam}, ${kortDatum(p.van)}: ${wi.label}, ${w.min}–${w.max}° (${w.bron === "verwachting" ? "verwachting" : "zelfde dagen vorig jaar"})` : p.naam;
+    L.marker([+p.lat, +p.lon], {
+      title: uitleg, alt: uitleg, keyboard: false,
+      icon: L.divIcon({
+        className: "kaart-weer-icon",
+        html: `<div class="kaart-weer ${w && w.bron === "verwachting" ? "" : "kaart-weer--indicatie"}"><b style="background:${kleur};color:${tekstKleur(kleur)}">${i + 1}</b><span class="kaart-weer__naam">${esc(p.naam)}</span>${w ? `${icoon(wi.icoon)}<span>${w.min}–${w.max}°</span>` : ""}</div>`,
+        iconSize: [0, 0], iconAnchor: erboven ? [0, 64] : [-overlap * 38, -6 - overlap * 26]
+      })
+    }).addTo(laag).on("click", () => openPlekDetails(p.id));
 
     if (nuPlek && nuPlek.id === p.id) {
       L.marker([+p.lat, +p.lon], {
