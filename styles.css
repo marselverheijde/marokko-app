@@ -492,3 +492,9 @@ a.btn { text-decoration: none; }
 .tb-rij.voorbij .tb-datum { color: #9A978F; }
 .tb-rij.voorbij .tb-datum::after { content: "✓"; display: block; font-size: .75rem; }
 .tb-nu { z-index: 5; }
+
+/* Tijdbalk: tik op een dag opent het programma */
+.tb-rij[data-tb-dag] { cursor: pointer; border-radius: 12px; }
+.tb-rij[data-tb-dag]:hover .tb-spoor { box-shadow: 0 0 0 2px var(--lijn); }
+.tb-rij.vandaag[data-tb-dag]:hover .tb-spoor { box-shadow: 0 0 0 2px var(--blauw); }
+.tb-rij[data-tb-dag]:focus-visible { outline: 2px solid var(--blauw); outline-offset: 3px; }

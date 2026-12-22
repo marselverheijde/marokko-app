@@ -825,6 +825,12 @@ function tekenOverzicht() {
   el.querySelectorAll("[data-ga-naar]").forEach((knop) =>
     knop.addEventListener("click", () => gaNaar(knop.dataset.gaNaar)));
   koppelProgramma(el);
+  // Tik op een dag in de tijdbalk: die dag openen in de programmategel.
+  el.querySelectorAll("[data-tb-dag]").forEach((rij) => {
+    const open = () => { programmaDag = rij.dataset.tbDag; hertekenProgramma(el, null, true); };
+    rij.addEventListener("click", open);
+    rij.addEventListener("keydown", (e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); open(); } });
+  });
   el.querySelectorAll("[data-prog-notitie]").forEach((k) => k.addEventListener("click", () => bewerkDag(k.dataset.progNotitie)));
   const nieuwePlek = $("#btn-plek-nieuw", el);
   if (nieuwePlek) nieuwePlek.addEventListener("click", () => bewerkPlek(null));
@@ -941,19 +947,23 @@ function tegelProgramma() {
     </article>`;
 }
 
+/** Tekent alleen de programmategel opnieuw (de kaart blijft staan). */
+function hertekenProgramma(el, focusOp, scroll = false) {
+  $("#tegel-programma", el).outerHTML = tegelProgramma();
+  const nieuw = $("#tegel-programma", el);
+  koppelProgramma(el);
+  nieuw.querySelectorAll("[data-plek-detail]").forEach((k) => k.addEventListener("click", () => openPlekDetails(k.dataset.plekDetail)));
+  nieuw.querySelectorAll("[data-prog-notitie]").forEach((k) => k.addEventListener("click", () => bewerkDag(k.dataset.progNotitie)));
+  if (scroll) nieuw.scrollIntoView({ behavior: "smooth", block: "start" });
+  const focus = (focusOp && nieuw.querySelector(focusOp)) || nieuw.querySelector("[data-prog]:not([disabled])");
+  if (focus) focus.focus({ preventScroll: scroll });
+}
+
 /** Knoppen van de programmategel: alleen de tegel opnieuw tekenen (de kaart blijft staan). */
 function koppelProgramma(el) {
   const tegel = $("#tegel-programma", el);
   if (!tegel) return;
-  const herteken = (focusOp) => {
-    $("#tegel-programma", el).outerHTML = tegelProgramma();
-    const nieuw = $("#tegel-programma", el);
-    koppelProgramma(el);
-    nieuw.querySelectorAll("[data-plek-detail]").forEach((k) => k.addEventListener("click", () => openPlekDetails(k.dataset.plekDetail)));
-    nieuw.querySelectorAll("[data-prog-notitie]").forEach((k) => k.addEventListener("click", () => bewerkDag(k.dataset.progNotitie)));
-    const focus = (focusOp && nieuw.querySelector(focusOp)) || nieuw.querySelector("[data-prog]:not([disabled])");
-    if (focus) focus.focus();
-  };
+  const herteken = (focusOp) => hertekenProgramma(el, focusOp);
   tegel.querySelectorAll("[data-prog]").forEach((knop) => knop.addEventListener("click", () => {
     const huidig = programmaDag || standaardProgrammaDag();
     programmaDag = knop.dataset.prog === "vandaag" ? null : plusDagen(huidig, +knop.dataset.prog);
@@ -1209,7 +1219,7 @@ function tijdbalkHtml() {
     if (voorbij || nu > begin) html += `<div class="tb-voorbij" style="width:${voorbij ? 100 : procent(nu, d).toFixed(2)}%"></div>`;
     if (nu >= begin && nu < eind) html += `<div class="tb-nu" style="left:${procent(nu, d).toFixed(2)}%"><span>nu</span></div>`;
     const datum = naarDatum(iso);
-    return `<div class="tb-rij ${iso === vandaag() ? "vandaag" : ""} ${voorbij ? "voorbij" : ""}">
+    return `<div class="tb-rij ${iso === vandaag() ? "vandaag" : ""} ${voorbij ? "voorbij" : ""}" role="button" tabindex="0" data-tb-dag="${iso}" aria-label="Programma van ${dagDatum(iso)} openen">
       <div class="tb-datum"><small>${DAGEN_KORT[datum.getDay()]}</small>${kortDatum(iso)}</div>
       <div class="tb-spoor">${html}</div></div>`;
   };
