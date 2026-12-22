@@ -1526,17 +1526,6 @@ function tekenLijsten() {
   el.innerHTML = `
     <h2 class="sr-only">Lijsten</h2>
     <div class="bento">
-      <div class="tegel tegel--vol lijst-wissel" role="group" aria-label="Kies een lijst">
-        ${[["todos", "To-do's", vt, "#F4C430"], ["paklijst", "Paklijst", vp, "#CFE3D0"]].map(([id, naam, v, kleur]) => `
-        <button class="lijst-knop ${lijstWeergave === id ? "actief" : ""}" type="button" data-lijst="${id}" aria-pressed="${lijstWeergave === id}"
-                style="${lijstWeergave === id ? `background:${kleur}` : ""}">
-          <span class="lijst-knop__naam">${naam}</span>
-          <span class="lijst-knop__getal">${v.procent}<small>%</small></span>
-          <span class="lijst-knop__sub">${v.klaar} van ${v.totaal} klaar</span>
-          <span class="balk" aria-hidden="true"><span style="width:${v.procent}%"></span></span>
-        </button>`).join("")}
-      </div>
-
       <article class="tegel tegel--vol" ${lijstWeergave === "todos" ? "" : "hidden"}>
         <h2>To-do's</h2>
         ${data.todos.length ? `<ul class="lijst">${data.todos.map((t) => itemHtml(t, "todos")).join("")}</ul>` : `<p class="leeg">Alles gedaan of nog niets toegevoegd.</p>`}
@@ -1568,11 +1557,6 @@ function tekenLijsten() {
       </article>
     </div>`;
 
-  el.querySelectorAll("[data-lijst]").forEach((knop) => knop.addEventListener("click", () => {
-    lijstWeergave = knop.dataset.lijst;
-    tekenLijsten();
-    $(`[data-lijst="${lijstWeergave}"]`, el).focus();
-  }));
   el.querySelectorAll("[data-vink]").forEach((knop) => knop.addEventListener("click", () => {
     const item = data[knop.dataset.vink].find((x) => String(x.id) === knop.dataset.id);
     if (!item) return;
@@ -2480,8 +2464,11 @@ async function uitloggen() {
    --------------------------------------------------------------------- */
 
 function gaNaar(scherm) {
-  actiefScherm = scherm;
-  document.querySelectorAll(".screen").forEach((s) => { s.hidden = s.id !== `scherm-${scherm}`; });
+  if (scherm === "lijsten") scherm = lijstWeergave; // oude links
+  // To-do en Paklijst zijn aparte menuknoppen, maar delen het scherm Lijsten.
+  if (scherm === "todos" || scherm === "paklijst") lijstWeergave = scherm;
+  actiefScherm = scherm === "todos" || scherm === "paklijst" ? "lijsten" : scherm;
+  document.querySelectorAll(".screen").forEach((s) => { s.hidden = s.id !== `scherm-${actiefScherm}`; });
   document.querySelectorAll(".tab").forEach((t) => {
     if (t.dataset.scherm === scherm) t.setAttribute("aria-current", "page"); else t.removeAttribute("aria-current");
   });
@@ -2525,7 +2512,7 @@ async function start() {
   if (!opslag.lees(OPSLAG_SLEUTEL)) bewaar({ teken: false });
 
   const vanHash = location.hash.replace("#", "");
-  gaNaar(["overzicht", "budget", "lijsten"].includes(vanHash) ? vanHash : "overzicht");
+  gaNaar(["overzicht", "budget", "lijsten", "todos", "paklijst"].includes(vanHash) ? vanHash : "overzicht");
 
   haalWeerOp();
   haalVluchtenOp();

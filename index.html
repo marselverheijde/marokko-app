@@ -69,7 +69,7 @@
   <main id="main" tabindex="-1">
     <section class="screen" id="scherm-overzicht" aria-labelledby="tab-overzicht"></section>
     <section class="screen" id="scherm-budget" aria-labelledby="tab-budget" hidden></section>
-    <section class="screen" id="scherm-lijsten" aria-labelledby="tab-lijsten" hidden></section>
+    <section class="screen" id="scherm-lijsten" aria-label="Lijsten" hidden></section>
   </main>
 
   <!-- Vaste tabbalk onderaan -->
@@ -80,8 +80,11 @@
     <button class="tab" id="tab-budget" data-scherm="budget" type="button">
       <svg aria-hidden="true"><use href="#i-wallet"/></svg><span>Budget</span>
     </button>
-    <button class="tab" id="tab-lijsten" data-scherm="lijsten" type="button">
-      <svg aria-hidden="true"><use href="#i-list"/></svg><span>Lijsten</span>
+    <button class="tab" id="tab-todos" data-scherm="todos" type="button">
+      <svg aria-hidden="true"><use href="#i-check"/></svg><span>To-do</span>
+    </button>
+    <button class="tab" id="tab-paklijst" data-scherm="paklijst" type="button">
+      <svg aria-hidden="true"><use href="#i-list"/></svg><span>Paklijst</span>
     </button>
   </nav>
 
