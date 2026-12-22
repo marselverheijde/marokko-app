@@ -31,7 +31,7 @@ const SCHEMA = {
         required: ["actie", "lijst", "id", "velden_json", "uitleg"],
         properties: {
           actie: { type: "string", enum: ["toevoegen", "wijzigen", "verwijderen"] },
-          lijst: { type: "string", enum: ["activiteiten", "todos", "paklijst", "uitgaven", "dagNotities", "plekken"] },
+          lijst: { type: "string", enum: ["activiteiten", "todos", "paklijst", "uitgaven", "dagNotities", "plekken", "vluchten"] },
           id: { type: "string", description: "id van het bestaande item; leeg bij toevoegen. Bij dagNotities de datum (JJJJ-MM-DD)." },
           velden_json: { type: "string", description: "JSON-object met de velden die nieuw zijn of veranderen; \"{}\" bij verwijderen." },
           uitleg: { type: "string", description: "Eén korte regel die de wijziging beschrijft, bv. 'Uitje Hammam op 7 mrt 19:00 toevoegen'." },
@@ -51,7 +51,8 @@ Lijsten en velden (gebruik alleen deze velden in velden_json):
 - paklijst: tekst, categorie (kleding, documenten, toilettas, elektronica, woestijn), klaar, notitie, link
 - uitgaven: bedrag (getal), valuta ("EUR" of "MAD"), categorie (vervoer, verblijf, eten, activiteiten, souvenirs, overig), datum, notitie, betaald (true/false)
 - dagNotities: id is de datum, velden_json {"tekst": "..."} (lege tekst = notitie weghalen). Dit is het programma/de notitie van een dag.
-- plekken (verblijfplaatsen): alleen "wijzigen", velden: verblijf, bevestiging, checkin, notitie, link
+- plekken (verblijfplaatsen): alleen "wijzigen", velden: verblijf, bevestiging, checkin, notitie, link, en voor de rit naar de volgende plek: vertrekTijd (UU:MM, vertrek uit deze plek; in de gegevens heet dit vertrekTijdNaarVolgende), reisUren (getal, bv. 3.5), vervoerNaarVolgende ("auto", "bus", "trein", "taxi", "vlucht" of "anders"). De aankomsttijd bij de volgende plek volgt daar automatisch uit.
+- vluchten: alleen "wijzigen", velden: nummer, datum, vertrekTijd, aankomstTijd (plaatselijke tijd). De rit naar het vliegveld op de laatste dag rekent automatisch terug vanaf de terugvlucht.
 Bij "wijzigen" alleen de velden die veranderen. Bij "toevoegen" is id leeg. Kies bij een uitje de plekId van de plek waar de reizigers op die datum zijn.
 Geen wijzigingen nodig? Geef dan een lege lijst.`;
 

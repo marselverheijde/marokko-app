@@ -919,13 +919,16 @@ function programmaVanDag(iso) {
     if (b.soort === "vlucht" && b.begin >= begin && b.begin < eind) {
       const v = data.vluchten.find((x) => `${x.van || "?"} → ${x.naar || "?"}` === b.label);
       const aankomst = v && v.aankomstTijd ? `, landt ${v.aankomstTijd}` : "";
-      items.push({ t: b.begin, icoon: "i-plane", soort: "vlucht", tekst: `Vlucht ${b.vervoer} ${b.label}${aankomst}` });
+      items.push({ t: b.begin, icoon: "i-plane", soort: "vlucht", bewerk: v ? ["vlucht", v.id] : null, tekst: `Vlucht ${b.vervoer} ${b.label}${aankomst}` });
     }
     if (b.soort === "rit" && b.begin >= begin && b.begin < eind) {
       const i = data.plekken.indexOf(b.plek);
       const volgende = data.plekken[i + 1];
       const tekst = volgende ? `Rijden naar ${volgende.naam}, ${b.label} (${b.vervoer}), aankomst ± ${tijd(b.eind)}` : "Naar het vliegveld en inchecken";
-      items.push({ t: b.begin, icoon: "i-car", soort: "rit", tekst });
+      // Rit naar de volgende plek: tijden staan bij de vertrekplek. Naar het vliegveld: volgt uit de terugvlucht.
+      const terugVlucht = data.vluchten.find((v) => v.soort === "terug");
+      const bewerk = volgende ? ["rit", b.plek.id] : terugVlucht ? ["vlucht", terugVlucht.id] : null;
+      items.push({ t: b.begin, icoon: "i-car", soort: "rit", bewerk, tekst });
     }
     if (b.soort === "plek" && b.begin >= begin && b.begin < eind) {
       const p = b.plek;
@@ -958,7 +961,9 @@ function tegelProgramma(dag = null, id = "tegel-programma") {
       <li class="prog__item prog__item--${it.soort}">
         <span class="prog__tijd">${it.tijd || "—"}</span>
         <span class="prog__icoon">${icoon(it.icoon)}</span>
-        ${it.uitjeId ? `<button class="prog__tekst prog__bewerk" type="button" data-uitje-bewerk="${esc(it.uitjeId)}" aria-label="${esc(it.tekst)} wijzigen">${esc(it.tekst)}${icoon("i-edit")}</button>` : `<span class="prog__tekst">${esc(it.tekst)}</span>`}
+        ${it.uitjeId ? `<button class="prog__tekst prog__bewerk" type="button" data-uitje-bewerk="${esc(it.uitjeId)}" aria-label="${esc(it.tekst)} wijzigen">${esc(it.tekst)}${icoon("i-edit")}</button>` :
+          it.bewerk ? `<button class="prog__tekst prog__bewerk" type="button" data-${it.bewerk[0]}-bewerk="${esc(it.bewerk[1])}" aria-label="${esc(it.tekst)} wijzigen">${esc(it.tekst)}${icoon("i-edit")}</button>` :
+          `<span class="prog__tekst">${esc(it.tekst)}</span>`}
       </li>`).join("");
   return `
     <article class="tegel tegel--wit tegel--breed tegel--programma" id="${id}" aria-label="Programma van ${dagDatum(iso)}">
@@ -1007,6 +1012,14 @@ function koppelProgTegel(tegel, opnieuw) {
     const iso = k.dataset.uitjeNieuw;
     const plek = plekOpDatum(iso) || data.plekken[data.plekken.length - 1];
     bewerkUitje(null, { datum: iso, plekId: plek && plek.id }, () => { sluitDialoog(); opnieuw(); });
+  }));
+  tegel.querySelectorAll("[data-rit-bewerk]").forEach((k) => k.addEventListener("click", () => {
+    const p = data.plekken.find((x) => String(x.id) === k.dataset.ritBewerk);
+    if (p) bewerkRit(p, () => { sluitDialoog(); opnieuw(); });
+  }));
+  tegel.querySelectorAll("[data-vlucht-bewerk]").forEach((k) => k.addEventListener("click", () => {
+    const v = data.vluchten.find((x) => String(x.id) === k.dataset.vluchtBewerk);
+    if (v) bewerkVlucht(v, () => { sluitDialoog(); opnieuw(); });
   }));
   tegel.querySelectorAll("[data-plek-detail]").forEach((k) => k.addEventListener("click", () => openPlekDetails(k.dataset.plekDetail)));
   tegel.querySelectorAll("[data-prog-notitie]").forEach((k) => k.addEventListener("click", () => bewerkDag(k.dataset.progNotitie)));
@@ -1690,7 +1703,8 @@ const AI_VELDEN = {
   todos: ["tekst", "klaar", "deadline", "notitie", "link"],
   paklijst: ["tekst", "categorie", "klaar", "notitie", "link"],
   uitgaven: ["bedrag", "valuta", "categorie", "datum", "notitie", "betaald"],
-  plekken: ["verblijf", "bevestiging", "checkin", "notitie", "link"]
+  plekken: ["verblijf", "bevestiging", "checkin", "notitie", "link", "vertrekTijd", "reisUren", "vervoerNaarVolgende"],
+  vluchten: ["nummer", "datum", "vertrekTijd", "aankomstTijd"]
 };
 
 function aiGegevens() {
@@ -1698,7 +1712,8 @@ function aiGegevens() {
   return {
     reis: { titel: r.titel, vertrek: r.vertrek, terug: r.terug, reizigers: r.reizigers, budget: r.budget, koersMadPerEuro: r.koers },
     plekken: data.plekken.map((p) => ({ id: p.id, naam: p.naam, van: p.van, nachten: p.nachten, verblijf: p.verblijf, bevestiging: p.bevestiging,
-      checkin: p.checkin, notitie: p.notitie, link: p.link, reistijdNaarVolgende: p.reistijdNaarVolgende, vervoerNaarVolgende: p.vervoerNaarVolgende })),
+      checkin: p.checkin, notitie: p.notitie, link: p.link, reistijdNaarVolgende: p.reistijdNaarVolgende, vervoerNaarVolgende: p.vervoerNaarVolgende,
+      vertrekTijdNaarVolgende: p.vertrekTijd || TL_STANDAARD_VERTREK, reisUren: reisUren(p) })),
     vluchten: data.vluchten, activiteiten: data.activiteiten, todos: data.todos, paklijst: data.paklijst,
     uitgaven: data.uitgaven, dagNotities: data.dagNotities
   };
@@ -1719,11 +1734,17 @@ function pasAiWijzigingToe(w) {
   if (!toegestaan || !Array.isArray(lijst)) return false;
   const schoon = {};
   toegestaan.forEach((k) => { if (k in velden) schoon[k] = velden[k]; });
+  if (w.lijst === "plekken" && "reisUren" in schoon) {
+    const uren = Number(schoon.reisUren);
+    if (!Number.isFinite(uren) || uren <= 0 || uren > 24) return false;
+    schoon.reisUren = uren; schoon.reistijdNaarVolgende = urenTekst(uren);
+  }
+  if (w.lijst === "plekken" && "vervoerNaarVolgende" in schoon && !VERVOERMIDDELEN.includes(schoon.vervoerNaarVolgende)) return false;
   if ("bedrag" in schoon) { schoon.bedrag = Math.round(Number(schoon.bedrag) * 100) / 100; if (!Number.isFinite(schoon.bedrag)) return false; }
   if ("plekId" in schoon) { const p = data.plekken.find((x) => String(x.id) === String(schoon.plekId)); if (!p) return false; schoon.plekId = p.id; }
   const item = lijst.find((x) => String(x.id) === String(w.id));
   if (w.actie === "toevoegen") {
-    if (w.lijst === "plekken") return false;
+    if (w.lijst === "plekken" || w.lijst === "vluchten") return false;
     const basis = { activiteiten: { titel: "", status: "geboekt" }, todos: { tekst: "", klaar: false }, paklijst: { tekst: "", categorie: "overig", klaar: false },
       uitgaven: { bedrag: 0, valuta: "EUR", categorie: "overig", datum: vandaag(), notitie: "", betaald: false } }[w.lijst];
     const nieuw = { id: nieuwId(), ...basis, ...schoon };
@@ -1735,7 +1756,7 @@ function pasAiWijzigingToe(w) {
   }
   if (!item) return false;
   if (w.actie === "wijzigen") { Object.assign(item, schoon); return true; }
-  if (w.actie === "verwijderen" && w.lijst !== "plekken") { data[w.lijst] = lijst.filter((x) => x !== item); return true; }
+  if (w.actie === "verwijderen" && w.lijst !== "plekken" && w.lijst !== "vluchten") { data[w.lijst] = lijst.filter((x) => x !== item); return true; }
   return false;
 }
 
@@ -2126,6 +2147,59 @@ async function openPlekDetails(plekId) {
   // Het venster opent bovenaan, niet bij het eerste invoerveld.
   $("#dialoog").scrollTop = 0;
   $("#dialoog-sluit").focus();
+}
+
+/* ----- Rit naar de volgende plek: vertrektijd, duur en vervoer ----- */
+function bewerkRit(p, terug) {
+  const volgende = data.plekken[data.plekken.indexOf(p) + 1];
+  const html = `
+    <div class="sectie">
+      <p>Van <strong>${esc(p.naam)}</strong> naar <strong>${esc(volgende ? volgende.naam : "?")}</strong>, ${dagDatum(plusDagen(p.van, p.nachten))}</p>
+      <div class="veld-rij">
+        <div class="veld"><label for="r-vertrek">Vertrektijd</label><input id="r-vertrek" name="vertrekTijd" type="time" value="${esc(p.vertrekTijd || TL_STANDAARD_VERTREK)}"></div>
+        <div class="veld"><label for="r-uren">Duur (uren)</label><input id="r-uren" name="reisUren" inputmode="decimal" value="${getalFormat.format(reisUren(p))}" placeholder="bv. 3,5"></div>
+      </div>
+      <div class="veld"><label for="r-vervoer">Vervoer</label><select id="r-vervoer" name="vervoer">${VERVOERMIDDELEN.map((v) => `<option ${v === (p.vervoerNaarVolgende || "auto") ? "selected" : ""}>${v}</option>`).join("")}</select></div>
+      <p class="hint">De aankomsttijd en de tijdbalk schuiven automatisch mee.</p>
+    </div>
+    <div class="btn-rij"><button class="btn" type="submit">${icoon("i-check")} Opslaan</button></div>`;
+  openDialoog("Rit wijzigen", html, (f) => {
+    const uren = leesGetal(f.reisUren.value);
+    if (!Number.isFinite(uren) || uren <= 0 || uren > 24) { toon("Vul een duur in uren in, bv. 3,5."); f.reisUren.focus(); return false; }
+    p.vertrekTijd = f.vertrekTijd.value;
+    if (Math.abs(uren - reisUren(p)) > 0.001) { p.reisUren = uren; p.reistijdNaarVolgende = urenTekst(uren); }
+    p.vervoerNaarVolgende = f.vervoer.value;
+    bewaar();
+    toon("Rit opgeslagen.");
+    if (terug) { terug(); return false; }
+  });
+}
+
+/* ----- Vlucht: nummer, datum en tijden ----- */
+function bewerkVlucht(v, terug) {
+  const html = `
+    <div class="sectie">
+      <p><strong>${esc(v.van || "?")} → ${esc(v.naar || "?")}</strong>${v.soort === "terug" ? " · terugvlucht (de rit naar het vliegveld rekent hiermee)" : ""}</p>
+      <div class="veld-rij">
+        <div class="veld"><label for="vl-nummer">Vluchtnummer</label><input id="vl-nummer" name="nummer" value="${esc(v.nummer || "")}" autocapitalize="characters"></div>
+        <div class="veld"><label for="vl-datum">Datum</label><input id="vl-datum" name="datum" type="date" value="${esc(v.datum || "")}"></div>
+      </div>
+      <div class="veld-rij">
+        <div class="veld"><label for="vl-vt">Vertrektijd</label><input id="vl-vt" name="vertrekTijd" type="time" value="${esc(v.vertrekTijd || "")}"></div>
+        <div class="veld"><label for="vl-at">Aankomsttijd</label><input id="vl-at" name="aankomstTijd" type="time" value="${esc(v.aankomstTijd || "")}"></div>
+      </div>
+      <p class="hint">Tijden zijn plaatselijke tijd.</p>
+    </div>
+    <div class="btn-rij"><button class="btn" type="submit">${icoon("i-check")} Opslaan</button></div>`;
+  openDialoog("Vlucht wijzigen", html, (f) => {
+    v.nummer = f.nummer.value.trim().toUpperCase();
+    v.datum = f.datum.value;
+    v.vertrekTijd = f.vertrekTijd.value;
+    v.aankomstTijd = f.aankomstTijd.value;
+    bewaar();
+    toon("Vlucht opgeslagen.");
+    if (terug) { terug(); return false; }
+  });
 }
 
 /* ----- Uitje of tripje toevoegen / wijzigen -----
