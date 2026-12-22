@@ -1488,6 +1488,8 @@ function tekenBudget() {
 
 /* ===== 5d. LIJSTEN ===== */
 
+let lijstWeergave = "todos"; // welke lijst op het scherm Lijsten staat
+
 function tekenLijsten() {
   const el = $("#scherm-lijsten");
   const vt = voortgang(data.todos), vp = voortgang(data.paklijst);
@@ -1506,20 +1508,18 @@ function tekenLijsten() {
   el.innerHTML = `
     <h2 class="sr-only">Lijsten</h2>
     <div class="bento">
-      <article class="tegel tegel--saffraan">
-        <p class="tegel__label">To-do</p>
-        <p class="tegel__groot">${vt.procent}<span class="tegel__middel">%</span></p>
-        <p class="tegel__sub">${vt.klaar} van ${vt.totaal}</p>
-        <div class="balk" aria-hidden="true"><span style="width:${vt.procent}%"></span></div>
-      </article>
-      <article class="tegel tegel--mint">
-        <p class="tegel__label">Paklijst</p>
-        <p class="tegel__groot">${vp.procent}<span class="tegel__middel">%</span></p>
-        <p class="tegel__sub">${vp.klaar} van ${vp.totaal}</p>
-        <div class="balk" aria-hidden="true"><span style="width:${vp.procent}%"></span></div>
-      </article>
+      <div class="tegel tegel--vol lijst-wissel" role="group" aria-label="Kies een lijst">
+        ${[["todos", "To-do's", vt, "#F4C430"], ["paklijst", "Paklijst", vp, "#CFE3D0"]].map(([id, naam, v, kleur]) => `
+        <button class="lijst-knop ${lijstWeergave === id ? "actief" : ""}" type="button" data-lijst="${id}" aria-pressed="${lijstWeergave === id}"
+                style="${lijstWeergave === id ? `background:${kleur}` : ""}">
+          <span class="lijst-knop__naam">${naam}</span>
+          <span class="lijst-knop__getal">${v.procent}<small>%</small></span>
+          <span class="lijst-knop__sub">${v.klaar} van ${v.totaal} klaar</span>
+          <span class="balk" aria-hidden="true"><span style="width:${v.procent}%"></span></span>
+        </button>`).join("")}
+      </div>
 
-      <article class="tegel tegel--breed">
+      <article class="tegel tegel--vol" ${lijstWeergave === "todos" ? "" : "hidden"}>
         <h2>To-do's</h2>
         ${data.todos.length ? `<ul class="lijst">${data.todos.map((t) => itemHtml(t, "todos")).join("")}</ul>` : `<p class="leeg">Alles gedaan of nog niets toegevoegd.</p>`}
         <form class="toevoeg" id="form-todo">
@@ -1529,7 +1529,7 @@ function tekenLijsten() {
         </form>
       </article>
 
-      <article class="tegel tegel--breed">
+      <article class="tegel tegel--vol" ${lijstWeergave === "paklijst" ? "" : "hidden"}>
         <h2>Paklijst</h2>
         ${CATEGORIEEN_PAK.map((c) => {
           const items = data.paklijst.filter((p) => p.categorie === c.id);
@@ -1550,6 +1550,11 @@ function tekenLijsten() {
       </article>
     </div>`;
 
+  el.querySelectorAll("[data-lijst]").forEach((knop) => knop.addEventListener("click", () => {
+    lijstWeergave = knop.dataset.lijst;
+    tekenLijsten();
+    $(`[data-lijst="${lijstWeergave}"]`, el).focus();
+  }));
   el.querySelectorAll("[data-vink]").forEach((knop) => knop.addEventListener("click", () => {
     const item = data[knop.dataset.vink].find((x) => String(x.id) === knop.dataset.id);
     if (!item) return;

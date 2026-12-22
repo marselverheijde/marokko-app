@@ -407,3 +407,25 @@ a.btn { text-decoration: none; }
 
 .plek-chip--nieuw { border-style: dashed; padding-left: 12px; }
 .plek-chip--nieuw svg { width: 18px; height: 18px; }
+
+/* ---------- Lijsten: wisselen tussen to-do's en paklijst ---------- */
+.lijst-wissel { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; padding: 8px; }
+.lijst-knop {
+  display: flex; flex-direction: column; align-items: flex-start; gap: 4px; text-align: left;
+  min-height: 44px; padding: 14px 16px; border-radius: calc(var(--radius) - 8px); border: 2px solid transparent;
+  background: var(--bg); color: var(--tekst); cursor: pointer; font: inherit;
+}
+.lijst-knop.actief { border-color: var(--tekst); }
+.lijst-knop__naam { font-family: var(--font-kop); font-weight: 600; font-size: 1rem; }
+.lijst-knop__getal { font-family: var(--font-kop); font-weight: 700; font-size: 3.2rem; line-height: 1; }
+.lijst-knop__getal small { font-size: 1.6rem; }
+.lijst-knop__sub { font-size: .85rem; }
+.lijst-knop .balk { width: 100%; }
+@media (max-width: 719px) {
+  /* Op de telefoon de grote cijfers half zo groot */
+  .lijst-knop { padding: 10px 12px; }
+  .lijst-knop__naam { font-size: .9rem; }
+  .lijst-knop__getal { font-size: 1.6rem; }
+  .lijst-knop__getal small { font-size: .8rem; }
+  .lijst-knop__sub { font-size: .75rem; }
+}
