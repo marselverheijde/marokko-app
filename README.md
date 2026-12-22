@@ -19,7 +19,9 @@ Live vluchtstatus gebruikt **AeroDataBox** (gratis Basic-plan via RapidAPI). Zon
 | `app.js` | Datamodel, opslag, schermen, weer, vluchten, back-up |
 | `config.js` | API-sleutel en testdatum |
 | `gegevens.enc.json` | De reisgegevens, versleuteld met het wachtwoord |
+| `gedeeld.js` | Delen met reisgenoten via Supabase (versleuteld) |
 | `tools/versleutel.mjs` | Script om de gegevens (opnieuw) te versleutelen |
+| `tools/supabase.sql` | Eenmalige opzet van de gedeelde opslag in Supabase |
 | `manifest.json` | App-naam, iconen en kleuren voor het beginscherm |
 | `sw.js` | Service worker: app offline openen |
 | `icons/` | App-iconen (180, 192, 512 px) |
@@ -44,6 +46,20 @@ git add gegevens.enc.json && git commit -m "Gegevens bijgewerkt" && git push
 ```
 
 Met een nieuw wachtwoord moet elk apparaat één keer opnieuw inloggen. Verhoog `versie` in `gegevens.json` als de telefoons de nieuwe startgegevens moeten overnemen. Let op: dat vervangt de gegevens op het toestel.
+
+## Delen met reisgenoten (Supabase)
+
+Wat iemand in de app toevoegt (uitjes, reserveringsinfo, uitgaven, to-do's, paklijst, dagnotities, pdf's en foto's) komt bij iedereen die het reiswachtwoord heeft. Alles wordt op het toestel versleuteld met een sleutel uit het reiswachtwoord; Supabase bewaart alleen onleesbare tekst. Per item wint de laatste wijziging. De app werkt elke minuut bij, en meteen na een wijziging.
+
+Eenmalig instellen:
+
+1. Maak een gratis account op supabase.com en een nieuw project, regio **Central EU (Frankfurt)**.
+2. **SQL Editor → New query**: plak de inhoud van `tools/supabase.sql` en klik **Run**.
+3. **Authentication → Users → Add user → Create new user**: e-mail `reizigers@marokko-reisapp.nl` (zie `config.js`), het afgeleide wachtwoord (krijg je van de beheerder; het volgt uit het reiswachtwoord), vink **Auto Confirm User** aan.
+4. **Authentication → Sign In / Providers**: zet **Allow new users to sign up** uit, zodat niemand anders een account kan maken.
+5. **Project Settings → API** (of de knop Connect): kopieer de **Project URL** en de publieke sleutel (anon / publishable) naar `gedeeld.url` en `gedeeld.sleutel` in `config.js`.
+
+Het gratis plan pauzeert een project na een week zonder gebruik; zet het dan in het Supabase-dashboard weer aan. Verander je het reiswachtwoord, dan verandert ook het afgeleide wachtwoord van het account.
 
 ## Lokaal testen
 

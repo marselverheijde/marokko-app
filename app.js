@@ -385,6 +385,7 @@ function bewaar({ teken = true } = {}) {
   herbereken();
   opslag.schrijf(OPSLAG_SLEUTEL, JSON.stringify(data));
   if (teken) tekenActiefScherm();
+  if (typeof Gedeeld !== "undefined") Gedeeld.gewijzigd(); // delen met reisgenoten (als dat aan staat)
 }
 
 /* Cache voor weer en vluchten (los van de reisgegevens, niet in de back-up). */
@@ -1759,6 +1760,7 @@ const bijlagen = (() => {
   return {
     lijst: async (plekId) => ((await actie("readonly", (st) => st.getAll())) || [])
       .filter((b) => String(b.plekId) === String(plekId)).sort((a, b) => a.datum.localeCompare(b.datum)),
+    alle: async () => (await actie("readonly", (st) => st.getAll())) || [],
     bewaar: (b) => actie("readwrite", (st) => st.put(b)),
     wis: (id) => actie("readwrite", (st) => st.delete(id)),
     wisAlles: () => new Promise((ok) => {
@@ -1875,6 +1877,7 @@ async function openPlekDetails(plekId) {
       for (const b of bestanden) {
         if (b.size > 15 * 1024 * 1024) { toon(`${b.name} is te groot (max. 15 MB).`); continue; }
         await bijlagen.bewaar({ id: nieuwId(), plekId: p.id, naam: b.name, type: b.type, blob: b, datum: new Date().toISOString() });
+        if (typeof Gedeeld !== "undefined") Gedeeld.gewijzigd();
       }
       toon("Bevestiging bewaard.");
       openPlekDetails(p.id);
@@ -1882,6 +1885,7 @@ async function openPlekDetails(plekId) {
     f.querySelectorAll("[data-wis-bijlage]").forEach((k) => k.addEventListener("click", async () => {
       if (!(await vraag("Deze bevestiging verwijderen?"))) return;
       await bijlagen.wis(k.dataset.wisBijlage);
+      if (typeof Gedeeld !== "undefined") Gedeeld.bijlageGewist(k.dataset.wisBijlage);
       openPlekDetails(p.id);
     }));
     f.querySelectorAll("[data-wis-uitje]").forEach((k) => k.addEventListener("click", async () => {
@@ -1972,6 +1976,11 @@ function openInstellingen() {
         <button class="btn btn--licht btn--klein" type="button" id="s-kopieer">Kopieer als tekst</button>
       </div>
     </div>
+    <div class="sectie">
+      <h3>Delen met reisgenoten</h3>
+      <p class="hint" id="s-gedeeld-status">${gedeeldStatusTekst()}</p>
+      ${typeof Gedeeld !== "undefined" && Gedeeld.aan() ? `<button class="btn btn--licht btn--klein" type="button" id="s-gedeeld-nu">${icoon("i-refresh")} Nu bijwerken</button>` : ""}
+    </div>
     <div class="sectie" id="s-faceid-sectie" hidden>
       <h3>Face ID</h3>
       <p class="hint" id="s-faceid-uitleg"></p>
@@ -2016,6 +2025,14 @@ function openInstellingen() {
     $("#s-export").addEventListener("click", exporteer);
     $("#s-uitloggen").addEventListener("click", uitloggen);
     toonFaceIdInstelling();
+    const gedeeldNu = $("#s-gedeeld-nu");
+    if (gedeeldNu) gedeeldNu.addEventListener("click", async () => {
+      gedeeldNu.disabled = true;
+      $("#s-gedeeld-status").textContent = "Bezig met bijwerken…";
+      await Gedeeld.nu();
+      $("#s-gedeeld-status").textContent = gedeeldStatusTekst();
+      gedeeldNu.disabled = false;
+    });
     $("#s-kopieer").addEventListener("click", async () => {
       try {
         await navigator.clipboard.writeText(JSON.stringify(data, null, 2));
@@ -2374,6 +2391,17 @@ async function zetFaceIdUit() {
   opslag.verwijder(FACEID_OPSLAG);
 }
 
+/** Uitleg over het delen met reisgenoten, voor Instellingen. */
+function gedeeldStatusTekst() {
+  if (typeof Gedeeld === "undefined" || !Gedeeld.aan()) {
+    return "Staat uit. Wat je toevoegt blijft op dit toestel. (Zie README: Delen met reisgenoten.)";
+  }
+  const s = Gedeeld.status();
+  const fouten = { login: "inloggen bij Supabase lukte niet (controleer het account)", offline: "geen internet", "geen-sleutel": "log opnieuw in met het wachtwoord" };
+  const tijd = s.laatste ? `${String(s.laatste.getHours()).padStart(2, "0")}:${String(s.laatste.getMinutes()).padStart(2, "0")}` : "";
+  return `Aan: uitjes, reserveringen, uitgaven, lijsten, notities en bijlagen worden versleuteld gedeeld met iedereen die het reiswachtwoord heeft.${tijd ? ` Laatst bijgewerkt om ${tijd}.` : ""}${s.fout ? ` Let op: ${fouten[s.fout] || s.fout}.` : ""}`;
+}
+
 /** Vult het Face ID-blok in Instellingen. */
 async function toonFaceIdInstelling() {
   const sectie = $("#s-faceid-sectie");
@@ -2420,6 +2448,7 @@ async function toonFaceIdInstelling() {
 async function uitloggen() {
   if (!(await vraag("Uitloggen wist de reisgegevens van dit apparaat, ook je uitgaven en afgevinkte items. Maak eerst een back-up als je die wilt bewaren. Doorgaan?"))) return;
   [SLEUTEL_OPSLAG, START_OPSLAG, OPSLAG_SLEUTEL, CACHE_SLEUTEL, FACEID_OPSLAG].forEach((k) => opslag.verwijder(k));
+  if (typeof Gedeeld !== "undefined") Gedeeld.vergeet();
   await bijlagen.wisAlles();
   location.reload();
 }
@@ -2477,6 +2506,7 @@ async function start() {
   haalVluchtenOp();
   haalKoersOp();
   controleerInchecken();
+  if (typeof Gedeeld !== "undefined") Gedeeld.start();
 
   // Bij terugkeren naar de app (bv. na een dag) alles bijwerken.
   document.addEventListener("visibilitychange", () => {

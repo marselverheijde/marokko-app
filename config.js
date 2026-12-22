@@ -27,6 +27,15 @@ window.APP_CONFIG = {
      die dag is ("Jij bent hier", NU-label, aftelteller). null = echte datum. */
   testDatum: null,
 
+  // Delen met reisgenoten via Supabase (zie README). Leeg = uit.
+  // De publieke sleutel ("anon"/"publishable") mag openbaar zijn: alle gegevens zijn versleuteld
+  // en alleen het gedeelde account (wachtwoord afgeleid van het reiswachtwoord) kan lezen of schrijven.
+  gedeeld: {
+    url: "",        // bv. "https://abcdefgh.supabase.co"
+    sleutel: "",    // publieke sleutel van het project
+    email: "reizigers@marokko-reisapp.nl"
+  },
+
   /* ---------------------------------------------------------------
      REISGEGEVENS (versleuteld)
      De echte planning (route, verblijven, uitgaven, to-do's) staat NIET
