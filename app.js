@@ -2479,6 +2479,9 @@ async function start() {
     let herladen = !navigator.serviceWorker.controller;
     navigator.serviceWorker.addEventListener("controllerchange", () => {
       if (herladen) return;
+      // Met Face ID aan zou herladen opnieuw om Face ID vragen. De bestanden komen online al
+      // vers van het netwerk, dus de nieuwe versie is er dan ook zonder herladen.
+      if (faceIdGegevens()) return;
       herladen = true;
       location.reload();
     });
