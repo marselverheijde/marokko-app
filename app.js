@@ -1519,7 +1519,13 @@ function tekenLijsten() {
               aria-label="${esc(item.tekst)} ${item.klaar ? "(klaar)" : ""}">
         <span class="vink__box">${icoon("i-check")}</span>
       </button>
-      <span class="item__tekst">${esc(item.tekst)}</span>
+      <button class="item__tekst" type="button" data-item="${lijstNaam}" data-id="${esc(item.id)}" aria-label="${esc(item.tekst)}: meer informatie">
+        <span>${esc(item.tekst)}</span>
+        ${item.deadline || item.notitie || veiligeLink(item.link) ? `<small class="item__meer">${[
+          item.deadline ? `uiterlijk ${dagDatum(item.deadline)}` : "",
+          item.notitie ? esc(item.notitie.split("\n")[0]) : "",
+          !item.notitie && veiligeLink(item.link) ? "link" : ""].filter(Boolean).join(" · ")}</small>` : ""}
+      </button>
       <button class="icon-btn icon-btn--plat" type="button" data-wis="${lijstNaam}" data-id="${esc(item.id)}" aria-label="${esc(item.tekst)} verwijderen">${icoon("i-trash")}</button>
     </li>`;
 
@@ -1566,6 +1572,10 @@ function tekenLijsten() {
     const zelfde = document.querySelector(`[data-vink="${knop.dataset.vink}"][data-id="${CSS.escape(knop.dataset.id)}"]`);
     if (zelfde) zelfde.focus();
   }));
+  el.querySelectorAll("[data-item]").forEach((knop) => knop.addEventListener("click", () => {
+    const item = data[knop.dataset.item].find((x) => String(x.id) === knop.dataset.id);
+    if (item) bewerkLijstItem(knop.dataset.item, item);
+  }));
   el.querySelectorAll("[data-wis]").forEach((knop) => knop.addEventListener("click", () => {
     data[knop.dataset.wis] = data[knop.dataset.wis].filter((x) => String(x.id) !== knop.dataset.id);
     bewaar();
@@ -1589,6 +1599,46 @@ function tekenLijsten() {
     bewaar();
     $("#pak-cat").value = categorie;
     $("#pak-tekst").focus();
+  });
+}
+
+/** Venster met meer informatie bij een to-do of paklijst-item. */
+function bewerkLijstItem(lijst, item) {
+  const pak = lijst === "paklijst";
+  const link = veiligeLink(item.link);
+  const html = `
+    <div class="sectie">
+      <div class="veld"><label for="l-tekst">${pak ? "Item" : "To-do"}</label><input id="l-tekst" name="tekst" required value="${esc(item.tekst)}"></div>
+      ${pak ? `<div class="veld"><label for="l-cat">Categorie</label><select id="l-cat" name="categorie">${CATEGORIEEN_PAK.map((c) =>
+        `<option value="${c.id}" ${c.id === item.categorie ? "selected" : ""}>${c.naam}</option>`).join("")}</select></div>` :
+        `<div class="veld"><label for="l-deadline">Uiterlijk</label><input id="l-deadline" name="deadline" type="date" value="${esc(item.deadline || "")}"></div>`}
+      <div class="veld"><label for="l-notitie">Meer informatie</label><textarea id="l-notitie" name="notitie" rows="5" placeholder="${pak ? "Bv. wie neemt het mee, hoeveel, waar ligt het" : "Bv. wie regelt het, hoe, contactgegevens"}">${esc(item.notitie || "")}</textarea></div>
+      <div class="veld"><label for="l-link">Link</label><input id="l-link" name="link" type="url" inputmode="url" placeholder="https://" value="${esc(item.link || "")}"></div>
+      ${link ? `<p><a href="${esc(link)}" target="_blank" rel="noopener">Link openen</a></p>` : ""}
+      <label class="veld-vink"><input type="checkbox" name="klaar" ${item.klaar ? "checked" : ""}> ${pak ? "Ingepakt" : "Klaar"}</label>
+    </div>
+    <div class="btn-rij">
+      <button class="btn" type="submit">${icoon("i-check")} Opslaan</button>
+      <button class="btn btn--licht" type="button" id="l-wis">${icoon("i-trash")} Verwijderen</button>
+    </div>`;
+  openDialoog(pak ? "Paklijst" : "To-do", html, (f) => {
+    const tekst = f.tekst.value.trim();
+    if (!tekst) { toon("Vul de tekst in."); f.tekst.focus(); return false; }
+    item.tekst = tekst;
+    item.notitie = f.notitie.value.trim();
+    item.link = f.link.value.trim();
+    item.klaar = f.klaar.checked;
+    if (pak) item.categorie = f.categorie.value; else item.deadline = f.deadline.value;
+    bewaar();
+    toon("Opgeslagen.");
+  }, (f) => {
+    $("#l-wis", f).addEventListener("click", async () => {
+      if (!(await vraag("Dit item verwijderen?"))) return;
+      data[lijst] = data[lijst].filter((x) => x !== item);
+      bewaar();
+      sluitDialoog();
+      toon("Verwijderd.");
+    });
   });
 }
 

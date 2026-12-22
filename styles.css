@@ -498,3 +498,13 @@ a.btn { text-decoration: none; }
 .tb-rij[data-tb-dag]:hover .tb-spoor { box-shadow: 0 0 0 2px var(--lijn); }
 .tb-rij.vandaag[data-tb-dag]:hover .tb-spoor { box-shadow: 0 0 0 2px var(--blauw); }
 .tb-rij[data-tb-dag]:focus-visible { outline: 2px solid var(--blauw); outline-offset: 3px; }
+
+/* Lijstitems: tik op de tekst voor meer informatie */
+.item__tekst { all: unset; box-sizing: border-box; padding: 10px 0; cursor: pointer; overflow-wrap: anywhere; display: flex; flex-direction: column; gap: 2px; }
+.item__tekst:focus-visible { outline: 2px solid var(--blauw); outline-offset: 2px; border-radius: 6px; }
+.item__meer { font-size: .78em; color: var(--tekst-zacht); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 100%; text-decoration: none; }
+.item.klaar .item__tekst > span { text-decoration: line-through; color: var(--tekst-zacht); }
+.veld-vink { display: flex; align-items: center; gap: 10px; min-height: 44px; font-weight: 600; }
+.veld-vink input { width: 22px; height: 22px; }
+@media (max-width: 719px) { #scherm-lijsten .item__tekst { padding: 5px 0; } }
+.item.klaar .item__tekst { text-decoration: none; }
