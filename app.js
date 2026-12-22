@@ -1202,11 +1202,14 @@ function tijdbalkHtml() {
     uitjes.filter((a) => a.datum === iso).forEach((a) => {
       const t = d * 24 + tijdNaarUren(a.tijd, 10);
       const l = Math.min(procent(t, d), 62);
-      html += `<span class="tb-uitje ${a.status === "idee" ? "tb-uitje--idee" : ""}" style="left:${l.toFixed(2)}%" title="${esc(a.titel)}">${icoon("i-star")}<b>${a.tijd ? esc(a.tijd) : "tijd?"}</b> ${esc(a.titel)}</span>`;
+      html += `<span class="tb-uitje ${a.status === "idee" ? "tb-uitje--idee" : ""} ${t < nu ? "tb-uitje--voorbij" : ""}" style="left:${l.toFixed(2)}%" title="${esc(a.titel)}">${icoon("i-star")}<b>${a.tijd ? esc(a.tijd) : "tijd?"}</b> ${esc(a.titel)}</span>`;
     });
+    // Wat al geweest is wordt grijs (een laag die de kleur eruit haalt, tot 'nu').
+    const voorbij = nu >= eind;
+    if (voorbij || nu > begin) html += `<div class="tb-voorbij" style="width:${voorbij ? 100 : procent(nu, d).toFixed(2)}%"></div>`;
     if (nu >= begin && nu < eind) html += `<div class="tb-nu" style="left:${procent(nu, d).toFixed(2)}%"><span>nu</span></div>`;
     const datum = naarDatum(iso);
-    return `<div class="tb-rij ${iso === vandaag() ? "vandaag" : ""}">
+    return `<div class="tb-rij ${iso === vandaag() ? "vandaag" : ""} ${voorbij ? "voorbij" : ""}">
       <div class="tb-datum"><small>${DAGEN_KORT[datum.getDay()]}</small>${kortDatum(iso)}</div>
       <div class="tb-spoor">${html}</div></div>`;
   };

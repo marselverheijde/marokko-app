@@ -483,3 +483,12 @@ a.btn { text-decoration: none; }
 .vlucht-detail .vlucht__mid { font-size: .8rem; }
 .vlucht-detail .vlucht__status { font-size: .85rem; }
 .vlucht-detail .vlucht__link { font-size: .9rem; }
+
+/* Tijdbalk: wat al geweest is zonder kleur */
+.tb-voorbij { position: absolute; top: 0; bottom: 0; left: 0; z-index: 2; pointer-events: none; border-radius: 12px 0 0 12px;
+  -webkit-backdrop-filter: grayscale(1) contrast(.55) brightness(1.18); backdrop-filter: grayscale(1) contrast(.55) brightness(1.18); }
+.tb-rij.voorbij .tb-voorbij { border-radius: 12px; }
+.tb-uitje--voorbij { filter: grayscale(1); opacity: .6; }
+.tb-rij.voorbij .tb-datum { color: #9A978F; }
+.tb-rij.voorbij .tb-datum::after { content: "✓"; display: block; font-size: .75rem; }
+.tb-nu { z-index: 5; }
