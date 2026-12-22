@@ -527,3 +527,8 @@ a.btn { text-decoration: none; }
 .ai-invoer textarea { font-size: 16px; resize: none; }
 .ai-privacy { margin: 8px 2px 0; font-size: .75rem; }
 @media (max-width: 480px) { .btn-ai span { display: none; } .btn-ai { width: 48px; height: 48px; min-height: 48px; padding: 0; justify-content: center; border-radius: 50%; } }
+
+.ai-knoppen { display: flex; gap: 6px; }
+.ai-mic--aan { background: #D2603A; color: #fff; border-color: #D2603A; animation: ai-puls 1.2s ease-in-out infinite; }
+@keyframes ai-puls { 50% { box-shadow: 0 0 0 6px rgba(210,96,58,.25); } }
+@media (prefers-reduced-motion: reduce) { .ai-mic--aan { animation: none; } }

@@ -1701,6 +1701,39 @@ function pasAiWijzigingToe(w) {
   return false;
 }
 
+/* Inspreken via de spraakherkenning van de browser (Safari/Chrome). Na een korte stilte wordt het bericht verstuurd. */
+const SpraakHerkenning = window.SpeechRecognition || window.webkitSpeechRecognition || null;
+function koppelSpraak(knop, vak, verstuur) {
+  let herkenner = null;
+  const stop = () => { if (herkenner) herkenner.stop(); };
+  knop.addEventListener("click", () => {
+    if (herkenner) { stop(); return; }
+    herkenner = new SpraakHerkenning();
+    herkenner.lang = "nl-NL";
+    herkenner.interimResults = true;
+    herkenner.continuous = false;
+    const begin = vak.value ? vak.value.trimEnd() + " " : "";
+    let definitief = "";
+    herkenner.onresult = (e) => {
+      let tussen = "";
+      for (let i = e.resultIndex; i < e.results.length; i++) {
+        if (e.results[i].isFinal) definitief += e.results[i][0].transcript; else tussen += e.results[i][0].transcript;
+      }
+      vak.value = begin + definitief + tussen;
+    };
+    herkenner.onerror = (e) => { if (e.error === "not-allowed") toon("Geef de app toegang tot de microfoon, of gebruik de microfoon op het toetsenbord."); };
+    herkenner.onend = () => {
+      herkenner = null;
+      knop.classList.remove("ai-mic--aan");
+      knop.setAttribute("aria-pressed", "false");
+      if (definitief.trim()) verstuur();
+    };
+    knop.classList.add("ai-mic--aan");
+    knop.setAttribute("aria-pressed", "true");
+    try { herkenner.start(); } catch (e) { herkenner = null; knop.classList.remove("ai-mic--aan"); toon("Inspreken lukt hier niet; gebruik de microfoon op het toetsenbord."); }
+  });
+}
+
 function openAi() {
   const berichten = () => aiGesprek.map((b, i) => `
     <div class="ai-bericht ai-bericht--${b.rol}">
@@ -1715,8 +1748,11 @@ function openAi() {
     <div class="ai-gesprek" id="ai-gesprek" aria-live="polite">${berichten()}</div>
     <div class="ai-invoer">
       <label class="sr-only" for="ai-vraag">Je bericht</label>
-      <textarea id="ai-vraag" name="vraag" rows="2" placeholder="Typ je vraag of wijziging…"></textarea>
-      <button class="btn" type="submit" id="ai-stuur" aria-label="Versturen">${icoon("i-right")}</button>
+      <textarea id="ai-vraag" name="vraag" rows="2" placeholder="Typ of spreek je vraag of wijziging…"></textarea>
+      <div class="ai-knoppen">
+        ${SpraakHerkenning ? `<button class="btn btn--licht" type="button" id="ai-mic" aria-label="Inspreken" aria-pressed="false">${icoon("i-mic")}</button>` : ""}
+        <button class="btn" type="submit" id="ai-stuur" aria-label="Versturen">${icoon("i-right")}</button>
+      </div>
     </div>
     <p class="hint ai-privacy">Je vraag en de reisgegevens gaan naar de AI-dienst (Claude van Anthropic).</p>`;
 
@@ -1756,6 +1792,8 @@ function openAi() {
     teken();
     const vak = $("#ai-vraag", f);
     vak.focus();
+    const mic = $("#ai-mic", f);
+    if (mic) koppelSpraak(mic, vak, () => f.requestSubmit());
     vak.addEventListener("keydown", (e) => { if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); f.requestSubmit(); } });
   });
 }
