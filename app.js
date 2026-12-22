@@ -789,8 +789,16 @@ async function haalRoutesOp() {
   }
   if (nieuw) {
     bewaarCache();
-      if (actiefScherm === "overzicht") tekenOverzicht();
+    if (["overzicht", "tijdbalk", "programma"].includes(actiefScherm) && !$("#dialoog[open]")) tekenActiefScherm();
   }
+}
+
+/** Rijtijd volgens de routeplanner (OSRM, zonder stops of verkeer) van plek p naar de volgende, of null. */
+function routeplannerRit(p) {
+  const volgende = data.plekken[data.plekken.indexOf(p) + 1];
+  if (!volgende || !["auto", "taxi", "bus"].includes(p.vervoerNaarVolgende || "auto")) return null;
+  const r = routeTussen(p, volgende);
+  return r && Number.isFinite(r.uren) ? r : null;
 }
 
 /* ---------------------------------------------------------------------
@@ -815,6 +823,7 @@ function tekenTijdbalkScherm() {
   const el = $("#scherm-tijdbalk");
   $("#topbar-kicker").textContent = "Tijdbalk · tik op een dag voor het programma";
   if (breed()) {
+    haalRoutesOp();
     // Tijdbalk met daaronder het programma van twee dagen naast elkaar.
     const dag1 = huidigeProgrammaDag();
     const dag2 = dag1 < data.reis.terug ? plusDagen(dag1, 1) : null;
@@ -844,6 +853,7 @@ function tekenProgrammaScherm() {
   $("#topbar-kicker").textContent = "Programma per dag";
   el.innerHTML = `<h2 class="sr-only">Programma</h2><div class="bento"><div id="tegel-programma"></div></div>`;
   hertekenProgramma(el, null, false, false);
+  haalRoutesOp();
 }
 
 /* ===== 5a. OVERZICHT ===== */
@@ -924,7 +934,8 @@ function programmaVanDag(iso) {
     if (b.soort === "rit" && b.begin >= begin && b.begin < eind) {
       const i = data.plekken.indexOf(b.plek);
       const volgende = data.plekken[i + 1];
-      const tekst = volgende ? `Rijden naar ${volgende.naam}, ${b.label} (${b.vervoer}), aankomst ± ${tijd(b.eind)}` : "Naar het vliegveld en inchecken";
+      const rp = volgende && routeplannerRit(b.plek);
+      const tekst = volgende ? `Rijden naar ${volgende.naam}, ${b.label} (${b.vervoer}), aankomst ± ${tijd(b.eind)}${rp ? ` · routeplanner ${urenTekst(rp.uren)}` : ""}` : "Naar het vliegveld en inchecken";
       // Rit naar de volgende plek: tijden staan bij de vertrekplek. Naar het vliegveld: volgt uit de terugvlucht.
       const terugVlucht = data.vluchten.find((v) => v.soort === "terug");
       const bewerk = volgende ? ["rit", b.plek.id] : terugVlucht ? ["vlucht", terugVlucht.id] : null;
@@ -2159,7 +2170,8 @@ function bewerkRit(p, terug) {
         <div class="veld"><label for="r-vertrek">Vertrektijd</label><input id="r-vertrek" name="vertrekTijd" type="time" value="${esc(p.vertrekTijd || TL_STANDAARD_VERTREK)}"></div>
         <div class="veld"><label for="r-uren">Duur (uren)</label><input id="r-uren" name="reisUren" inputmode="decimal" value="${getalFormat.format(reisUren(p))}" placeholder="bv. 3,5"></div>
       </div>
-      <div class="veld"><label for="r-vervoer">Vervoer</label><select id="r-vervoer" name="vervoer">${VERVOERMIDDELEN.map((v) => `<option ${v === (p.vervoerNaarVolgende || "auto") ? "selected" : ""}>${v}</option>`).join("")}</select></div>
+      <div class="veld"><label for="r-vervoer">Vervoer</label><select id="r-vervoer" name="vervoer">${[...new Set([p.vervoerNaarVolgende || "auto", ...VERVOERMIDDELEN])].map((v) => `<option ${v === (p.vervoerNaarVolgende || "auto") ? "selected" : ""}>${esc(v)}</option>`).join("")}</select></div>
+      ${(() => { const rp = routeplannerRit(p); return rp ? `<p class="hint">Ter vergelijking, de routeplanner: <strong>${urenTekst(rp.uren)}</strong> rijden over ${rp.km} km, zonder stops, pauzes of verkeer.</p>` : ""; })()}
       <p class="hint">De aankomsttijd en de tijdbalk schuiven automatisch mee.</p>
     </div>
     <div class="btn-rij"><button class="btn" type="submit">${icoon("i-check")} Opslaan</button></div>`;
