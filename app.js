@@ -1738,8 +1738,9 @@ function bewerkPlek(plek) {
 }
 
 /* ----- Bijlagen (bevestigingen als foto of PDF) -----
-   Opgeslagen in IndexedDB op dit apparaat. Ze gaan niet mee in de JSON-back-up
-   en staan niet online. */
+   Opgeslagen in IndexedDB op dit apparaat. Ze gaan niet mee in de JSON-back-up.
+   Staat delen aan, dan gaat een versleutelde kopie naar de gedeelde opslag. */
+const delenAan = () => typeof Gedeeld !== "undefined" && Gedeeld.aan();
 const bijlagen = (() => {
   let dbBelofte;
   const open = () => dbBelofte || (dbBelofte = new Promise((ok, nee) => {
@@ -1827,7 +1828,7 @@ async function openPlekDetails(plekId) {
       }).join("") || `<li class="leeg">Nog geen bevestigingen. Voeg een screenshot of PDF toe.</li>`}</ul>
       <label class="btn btn--licht btn--klein" for="d-bijlage" style="cursor:pointer">${icoon("i-upload")} Bevestiging toevoegen</label>
       <input class="sr-only" type="file" id="d-bijlage" accept="image/*,application/pdf" multiple>
-      <p class="hint">Alleen op dit apparaat bewaard.</p>
+      <p class="hint">${delenAan() ? "Versleuteld gedeeld met je reisgenoten." : "Alleen op dit apparaat bewaard."}</p>
     </section>
 
     <section class="sectie">
@@ -1968,7 +1969,7 @@ function openInstellingen() {
     </div>
     <div class="sectie">
       <h3>Back-up</h3>
-      <p class="hint">Je gegevens staan alleen op dit apparaat. Maak af en toe een back-up, of zet hem over naar een ander apparaat.</p>
+      <p class="hint">${delenAan() ? "Je gegevens worden gedeeld en staan dus ook bij je reisgenoten. Een back-up is een extra kopie voor de zekerheid." : "Je gegevens staan alleen op dit apparaat. Maak af en toe een back-up, of zet hem over naar een ander apparaat."}</p>
       <div class="btn-rij">
         <button class="btn btn--blauw btn--klein" type="button" id="s-export">${icoon("i-download")} Exporteer JSON</button>
         <label class="btn btn--licht btn--klein" for="s-import" style="cursor:pointer">${icoon("i-upload")} Importeer JSON</label>
@@ -2446,7 +2447,10 @@ async function toonFaceIdInstelling() {
 
 /** Wist sleutel en reisgegevens van dit apparaat. */
 async function uitloggen() {
-  if (!(await vraag("Uitloggen wist de reisgegevens van dit apparaat, ook je uitgaven en afgevinkte items. Maak eerst een back-up als je die wilt bewaren. Doorgaan?"))) return;
+  const tekst = delenAan() ?
+    "Uitloggen wist de reisgegevens van dit apparaat. De gedeelde gegevens blijven bewaard en komen terug als je weer inlogt. Doorgaan?" :
+    "Uitloggen wist de reisgegevens van dit apparaat, ook je uitgaven en afgevinkte items. Maak eerst een back-up als je die wilt bewaren. Doorgaan?";
+  if (!(await vraag(tekst))) return;
   [SLEUTEL_OPSLAG, START_OPSLAG, OPSLAG_SLEUTEL, CACHE_SLEUTEL, FACEID_OPSLAG].forEach((k) => opslag.verwijder(k));
   if (typeof Gedeeld !== "undefined") Gedeeld.vergeet();
   await bijlagen.wisAlles();

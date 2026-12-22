@@ -31,9 +31,9 @@ Live vluchtstatus gebruikt **AeroDataBox** (gratis Basic-plan via RapidAPI). Zon
 De repo is openbaar, maar je reisgegevens niet. Route, verblijven, boekingslinks, bedragen en to-do's staan alleen versleuteld in `gegevens.enc.json` (AES-256-GCM, sleutel afgeleid van het wachtwoord met PBKDF2, 600.000 rondes). Zonder wachtwoord is dat bestand onleesbaar.
 
 - Na het inloggen onthoudt het apparaat de sleutel, zodat de app daarna direct en ook offline opent.
-- **Face ID** (Instellingen → Face ID aanzetten, iOS 18 of nieuwer): de app maakt een passkey voor deze site en vraagt daarna bij het openen om Face ID. De reisgegevens op het toestel staan dan versleuteld; de sleutel gaat alleen open met Face ID (via de PRF-uitbreiding van WebAuthn) of met het wachtwoord als reserve. Bijlagen (foto's/pdf's van bevestigingen) blijven onversleuteld op het toestel.
+- **Face ID** (Instellingen → Face ID aanzetten, iOS 18 of nieuwer): de app maakt een passkey voor deze site en vraagt daarna bij het openen om Face ID. De reisgegevens op het toestel staan dan versleuteld; de sleutel gaat alleen open met Face ID (via de PRF-uitbreiding van WebAuthn) of met het wachtwoord als reserve. Bijlagen (foto's/pdf's van bevestigingen) staan onversleuteld op het toestel zelf; de gedeelde kopie is wel versleuteld.
 - **Instellingen → Uitloggen** wist alles van dat apparaat. De passkey zelf verwijder je in de app Wachtwoorden.
-- Wat je in de app toevoegt (uitgaven, vinkjes) blijft alleen op je eigen telefoon. Het staat niet online.
+- Wat je in de app toevoegt (uitjes, reserveringen, uitgaven, lijsten, notities en bijlagen) wordt versleuteld gedeeld met iedereen die het reiswachtwoord heeft (zie *Delen met reisgenoten*). Zonder die koppeling blijft het alleen op je eigen telefoon.
 - Wie de app en het wachtwoord heeft, kan de gegevens lezen. Deel het wachtwoord dus alleen met je reisgenoot.
 
 **Wachtwoord wijzigen of startgegevens aanpassen**
