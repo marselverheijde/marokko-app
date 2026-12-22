@@ -275,7 +275,7 @@ dialog form { padding: 18px; }
 /* ---------- Tabbalk ---------- */
 .tabbar {
   position: fixed; left: 0; right: 0; bottom: 0; z-index: 50;
-  display: grid; grid-template-columns: repeat(4, 1fr);
+  display: grid; grid-template-columns: repeat(3, 1fr);
   padding: 6px 8px calc(6px + var(--safe-b));
   background: rgba(255,255,255,.94); backdrop-filter: blur(12px); -webkit-backdrop-filter: blur(12px);
   border-top: 1px solid var(--lijn);
@@ -404,3 +404,6 @@ a.btn { text-decoration: none; }
 .prog__notitie { background: var(--bg); border-radius: 12px; padding: 8px 12px; font-size: .85rem; margin: 10px 0 0; }
 .prog__nacht { display: flex; gap: 8px; align-items: center; font-size: .9rem; margin: 10px 0 0; }
 .prog__nacht svg { width: 18px; height: 18px; flex: none; }
+
+.plek-chip--nieuw { border-style: dashed; padding-left: 12px; }
+.plek-chip--nieuw svg { width: 18px; height: 18px; }
