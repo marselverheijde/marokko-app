@@ -802,13 +802,35 @@ let actiefScherm = "overzicht";
 function tekenActiefScherm() {
   if (!data) return;
   $("#topbar-title").textContent = data.reis.titel || "Marokko";
+  if (actiefScherm === "budget" && breed()) { lijstWeergave = "paklijst"; tekenLijsten(); } // paklijst naast het budget
   ({ overzicht: tekenOverzicht, tijdbalk: tekenTijdbalkScherm, programma: tekenProgrammaScherm, budget: tekenBudget, lijsten: tekenLijsten })[actiefScherm]();
 }
 
 /* ===== Tijdbalk en Programma: elk een eigen scherm ===== */
+/** Brede schermen (browser): Tijdbalk + Programma en Budget + Paklijst staan samen op één pagina. */
+const BREED = window.matchMedia("(min-width: 1000px)");
+const breed = () => BREED.matches;
+
 function tekenTijdbalkScherm() {
   const el = $("#scherm-tijdbalk");
   $("#topbar-kicker").textContent = "Tijdbalk · tik op een dag voor het programma";
+  if (breed()) {
+    // Tijdbalk met daaronder het programma van twee dagen naast elkaar.
+    const dag1 = huidigeProgrammaDag();
+    const dag2 = dag1 < data.reis.terug ? plusDagen(dag1, 1) : null;
+    el.innerHTML = `<h2 class="sr-only">Tijdbalk en programma</h2>
+      <div class="bento">${tegelTijdbalk()}</div>
+      <div class="prog-paar" id="prog-paar">${tegelProgramma(dag1, "tegel-programma")}${dag2 ? tegelProgramma(dag2, "tegel-programma-2") : ""}</div>`;
+    const opnieuw = () => { const y = window.scrollY; tekenTijdbalkScherm(); window.scrollTo({ top: y }); };
+    el.querySelectorAll(".tegel--programma").forEach((t) => koppelProgTegel(t, opnieuw));
+    el.querySelectorAll("[data-tb-dag]").forEach((rij) => {
+      const open = () => { programmaDag = rij.dataset.tbDag; tekenTijdbalkScherm(); $("#prog-paar").scrollIntoView({ behavior: "smooth", block: "start" }); };
+      rij.addEventListener("click", open);
+      rij.addEventListener("keydown", (e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); open(); } });
+    });
+    el.querySelectorAll(`[data-tb-dag="${dag1}"]${dag2 ? `, [data-tb-dag="${dag2}"]` : ""}`).forEach((r) => r.classList.add("tb-rij--gekozen"));
+    return;
+  }
   el.innerHTML = `<h2 class="sr-only">Tijdbalk</h2><div class="bento">${tegelTijdbalk()}</div>`;
   el.querySelectorAll("[data-tb-dag]").forEach((rij) => {
     const open = () => { programmaDag = rij.dataset.tbDag; gaNaar("programma"); };
@@ -919,9 +941,13 @@ function programmaVanDag(iso) {
   return items.map((it) => ({ ...it, tijd: it.zonderTijd ? "" : tijd(it.t) }));
 }
 
-function tegelProgramma() {
+function huidigeProgrammaDag() {
+  return programmaDag && programmaDag >= data.reis.vertrek && programmaDag <= data.reis.terug ? programmaDag : standaardProgrammaDag();
+}
+
+function tegelProgramma(dag = null, id = "tegel-programma") {
   if (!data.plekken.length) return "";
-  const iso = programmaDag && programmaDag >= data.reis.vertrek && programmaDag <= data.reis.terug ? programmaDag : standaardProgrammaDag();
+  const iso = dag || huidigeProgrammaDag();
   const dagNr = dagenTussen(data.reis.vertrek, iso) + 1;
   const totaal = dagenTussen(data.reis.vertrek, data.reis.terug) + 1;
   const isVandaag = iso === vandaag();
@@ -935,7 +961,7 @@ function tegelProgramma() {
         ${it.uitjeId ? `<button class="prog__tekst prog__bewerk" type="button" data-uitje-bewerk="${esc(it.uitjeId)}" aria-label="${esc(it.tekst)} wijzigen">${esc(it.tekst)}${icoon("i-edit")}</button>` : `<span class="prog__tekst">${esc(it.tekst)}</span>`}
       </li>`).join("");
   return `
-    <article class="tegel tegel--wit tegel--breed tegel--programma" id="tegel-programma" aria-label="Programma van ${dagDatum(iso)}">
+    <article class="tegel tegel--wit tegel--breed tegel--programma" id="${id}" aria-label="Programma van ${dagDatum(iso)}">
       <div class="prog__kop">
         <button class="icon-btn" type="button" data-prog="-1" aria-label="Vorige dag" ${dagNr <= 1 ? "disabled" : ""}>${icoon("i-left")}</button>
         <div class="prog__titel">
@@ -961,32 +987,35 @@ function hertekenProgramma(el, focusOp, scroll = false, metFocus = true) {
   $("#tegel-programma", el).outerHTML = tegelProgramma();
   const nieuw = $("#tegel-programma", el);
   koppelProgramma(el);
-  nieuw.querySelectorAll("[data-plek-detail]").forEach((k) => k.addEventListener("click", () => openPlekDetails(k.dataset.plekDetail)));
-  nieuw.querySelectorAll("[data-prog-notitie]").forEach((k) => k.addEventListener("click", () => bewerkDag(k.dataset.progNotitie)));
   if (scroll) nieuw.scrollIntoView({ behavior: "smooth", block: "start" });
   const focus = (focusOp && nieuw.querySelector(focusOp)) || nieuw.querySelector("[data-prog]:not([disabled])");
   if (focus && metFocus) focus.focus({ preventScroll: scroll });
 }
 
-/** Knoppen van de programmategel: alleen de tegel opnieuw tekenen (de kaart blijft staan). */
-function koppelProgramma(el) {
-  const tegel = $("#tegel-programma", el);
-  if (!tegel) return;
-  const herteken = (focusOp) => hertekenProgramma(el, focusOp);
+/** Alle knoppen van één programmategel. `opnieuw(focusOp)` tekent na een wijziging opnieuw. */
+function koppelProgTegel(tegel, opnieuw) {
   tegel.querySelectorAll("[data-prog]").forEach((knop) => knop.addEventListener("click", () => {
-    const huidig = programmaDag || standaardProgrammaDag();
+    const huidig = huidigeProgrammaDag();
     programmaDag = knop.dataset.prog === "vandaag" ? null : plusDagen(huidig, +knop.dataset.prog);
-    herteken(`[data-prog="${knop.dataset.prog}"]:not([disabled])`);
+    opnieuw(`[data-prog="${knop.dataset.prog}"]:not([disabled])`);
   }));
   tegel.querySelectorAll("[data-uitje-bewerk]").forEach((k) => k.addEventListener("click", () => {
     const a = data.activiteiten.find((x) => String(x.id) === k.dataset.uitjeBewerk);
-    if (a) bewerkUitje(a, {}, () => { sluitDialoog(); herteken(); });
+    if (a) bewerkUitje(a, {}, () => { sluitDialoog(); opnieuw(); });
   }));
   tegel.querySelectorAll("[data-uitje-nieuw]").forEach((k) => k.addEventListener("click", () => {
     const iso = k.dataset.uitjeNieuw;
     const plek = plekOpDatum(iso) || data.plekken[data.plekken.length - 1];
-    bewerkUitje(null, { datum: iso, plekId: plek && plek.id }, () => { sluitDialoog(); programmaDag = iso; herteken(); });
+    bewerkUitje(null, { datum: iso, plekId: plek && plek.id }, () => { sluitDialoog(); opnieuw(); });
   }));
+  tegel.querySelectorAll("[data-plek-detail]").forEach((k) => k.addEventListener("click", () => openPlekDetails(k.dataset.plekDetail)));
+  tegel.querySelectorAll("[data-prog-notitie]").forEach((k) => k.addEventListener("click", () => bewerkDag(k.dataset.progNotitie)));
+}
+
+/** Knoppen van de programmategel: alleen de tegel opnieuw tekenen. */
+function koppelProgramma(el) {
+  const tegel = $("#tegel-programma", el);
+  if (tegel) koppelProgTegel(tegel, (focusOp) => hertekenProgramma(el, focusOp));
 }
 
 /** Regel over online inchecken bij een vlucht. */
@@ -2704,10 +2733,14 @@ async function uitloggen() {
 
 function gaNaar(scherm) {
   if (scherm === "lijsten") scherm = lijstWeergave; // oude links
+  if (breed() && scherm === "programma") scherm = "tijdbalk";
+  if (breed() && scherm === "paklijst") scherm = "budget";
   // To-do en Paklijst zijn aparte menuknoppen, maar delen het scherm Lijsten.
   if (scherm === "todos" || scherm === "paklijst") lijstWeergave = scherm;
   actiefScherm = scherm === "todos" || scherm === "paklijst" ? "lijsten" : scherm;
-  document.querySelectorAll(".screen").forEach((s) => { s.hidden = s.id !== `scherm-${actiefScherm}`; });
+  const naast = breed() && actiefScherm === "budget";
+  document.body.classList.toggle("budget-naast-paklijst", naast);
+  document.querySelectorAll(".screen").forEach((s) => { s.hidden = !(s.id === `scherm-${actiefScherm}` || (naast && s.id === "scherm-lijsten")); });
   document.querySelectorAll(".tab").forEach((t) => {
     if (t.dataset.scherm === scherm) t.setAttribute("aria-current", "page"); else t.removeAttribute("aria-current");
   });
@@ -2742,6 +2775,8 @@ async function start() {
   data = laadData();
 
   document.querySelectorAll(".tab").forEach((t) => t.addEventListener("click", () => gaNaar(t.dataset.scherm)));
+  // Wordt het venster breder of smaller dan de grens, dan de pagina-indeling aanpassen.
+  BREED.addEventListener("change", () => gaNaar(location.hash.replace("#", "") || "overzicht"));
   $("#btn-instellingen").addEventListener("click", openInstellingen);
   if (typeof Gedeeld !== "undefined" && Gedeeld.aan()) {
     $("#btn-ai").hidden = false;

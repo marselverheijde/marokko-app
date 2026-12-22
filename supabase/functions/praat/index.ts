@@ -86,7 +86,7 @@ Deno.serve(async (req) => {
   const client = new Anthropic({ apiKey: sleutel });
   try {
     const antwoord = await client.beta.messages.create({
-      model: "claude-opus-5-6",
+      model: "claude-sonnet-5-6",
       max_tokens: 16000,
       betas: ["server-side-fallback-2026-07-01"],
       fallbacks: "default",
@@ -98,9 +98,9 @@ Deno.serve(async (req) => {
       messages: [...eerder, { role: "user", content: vraag }],
     } as never) as unknown as { stop_reason: string; content: { type: string; text?: string }[]; usage?: { input_tokens?: number; output_tokens?: number } };
 
-    // Kosten van deze vraag in dollars (Claude Opus 5.6: $4 per miljoen invoer-, $20 per miljoen uitvoertokens).
+    // Kosten van deze vraag in dollars (Claude Sonnet 5.6: $2 per miljoen invoer-, $10 per miljoen uitvoertokens).
     const u = antwoord.usage || {};
-    const kosten_usd = ((u.input_tokens || 0) * 4 + (u.output_tokens || 0) * 20) / 1_000_000;
+    const kosten_usd = ((u.input_tokens || 0) * 2 + (u.output_tokens || 0) * 10) / 1_000_000;
 
     if (antwoord.stop_reason !== "end_turn") {
       return json({ antwoord: "Dat lukte niet goed. Probeer het anders te formuleren.", wijzigingen: [], reden: antwoord.stop_reason, kosten_usd });

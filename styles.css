@@ -539,3 +539,14 @@ a.btn { text-decoration: none; }
   .tab span { font-size: .62rem; letter-spacing: -.01em; }
   .tab svg { width: 20px; height: 20px; }
 }
+
+/* Browser (breed scherm): Tijdbalk + Programma en Budget + Paklijst op één pagina */
+@media (min-width: 1000px) {
+  #tab-programma, #tab-paklijst { display: none; }
+  .tabbar { grid-template-columns: repeat(4, 1fr); width: 600px; }
+  .prog-paar { display: grid; grid-template-columns: 1fr 1fr; gap: var(--gap); margin-top: var(--gap); align-items: start; scroll-margin-top: 16px; }
+  .prog-paar .tegel--programma { grid-column: auto; }
+  .tb-rij--gekozen .tb-spoor { box-shadow: 0 0 0 2px var(--tekst); }
+  .tb-rij--gekozen.vandaag .tb-spoor { box-shadow: 0 0 0 2px var(--blauw); }
+  body.budget-naast-paklijst main { display: grid; grid-template-columns: minmax(0, 3fr) minmax(0, 2fr); gap: var(--gap); align-items: start; }
+}
